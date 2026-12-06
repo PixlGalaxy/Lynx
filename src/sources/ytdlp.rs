@@ -1193,6 +1193,7 @@ echo '{{"id":"x","url":"https://x.invalid/videoplayback?expire=4102444800&itag=2
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     #[ignore]
     async fn ytdlp_self_update() {
