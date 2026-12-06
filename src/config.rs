@@ -14,6 +14,10 @@ pub struct Config {
     pub discord_token: String,
     pub discord_client_id: String,
     pub discord_client_secret: String,
+    /// Sent with the OAuth code exchange when set (`DISCORD_REDIRECT_URI`). The Activity tutorial
+    /// omits it, but Discord's token endpoint answers `Missing "redirect_uri"` without it, so it
+    /// has to match one of the app's OAuth2 → Redirects entries exactly.
+    pub discord_redirect_uri: Option<String>,
     /// Extra voice-only bots, used when the main bot is busy in another voice channel of the same guild.
     pub node_tokens: Vec<String>,
 
@@ -103,6 +107,7 @@ impl Config {
             discord_token: required("DISCORD_TOKEN")?,
             discord_client_id: required("DISCORD_CLIENT_ID")?,
             discord_client_secret: required("DISCORD_CLIENT_SECRET")?,
+            discord_redirect_uri: optional("DISCORD_REDIRECT_URI"),
             node_tokens: list("NODE_TOKENS"),
 
             public_url: required("PUBLIC_URL")?.trim_end_matches('/').to_owned(),

@@ -102,6 +102,7 @@ pub struct LiveDiscord {
     http: reqwest::Client,
     client_id: String,
     client_secret: String,
+    redirect_uri: Option<String>,
 }
 
 impl LiveDiscord {
@@ -115,6 +116,7 @@ impl LiveDiscord {
                 .build()?,
             client_id: config.discord_client_id.clone(),
             client_secret: config.discord_client_secret.clone(),
+            redirect_uri: config.discord_redirect_uri.clone(),
         })
     }
 }
@@ -158,15 +160,21 @@ struct MeResponse {
 #[async_trait]
 impl Discord for LiveDiscord {
     async fn exchange_code(&self, code: &str) -> Result<String, UpstreamError> {
+        let mut form = vec![
+            ("client_id", self.client_id.as_str()),
+            ("client_secret", self.client_secret.as_str()),
+            ("grant_type", "authorization_code"),
+            ("code", code),
+        ];
+        // Discord's Activity tutorial leaves this out, but its token endpoint refuses the exchange
+        // with `Missing "redirect_uri"` unless the app's registered redirect comes along.
+        if let Some(uri) = self.redirect_uri.as_deref() {
+            form.push(("redirect_uri", uri));
+        }
         let res = self
             .http
             .post(format!("{DISCORD_API}/oauth2/token"))
-            .form(&[
-                ("client_id", self.client_id.as_str()),
-                ("client_secret", self.client_secret.as_str()),
-                ("grant_type", "authorization_code"),
-                ("code", code),
-            ])
+            .form(&form)
             .send()
             .await
             .map_err(|e| unavailable(e.without_url()))?;

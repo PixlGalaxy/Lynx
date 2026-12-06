@@ -503,6 +503,7 @@ pub(crate) mod test_util {
             discord_token: String::new(),
             discord_client_id: String::new(),
             discord_client_secret: String::new(),
+            discord_redirect_uri: None,
             node_tokens: Vec::new(),
             public_url: String::new(),
             http_host: "127.0.0.1".into(),
