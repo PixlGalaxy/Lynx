@@ -2,7 +2,7 @@ import { GitPullRequest, Heart, Star } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { openExternal } from '../lib/discord'
 
-const REPO = 'https://github.com/PixlGalaxy/Pixl'
+const REPO = 'https://github.com/PixlGalaxy/Lynx'
 
 /**
  * Thank-you note from the author, at the bottom of Help (same card as DockerUpdates' SupportCard).
@@ -41,7 +41,7 @@ export function SupportCard() {
             onClick={() => openExternal(REPO)}
             className="mt-3 self-center font-mono text-xs text-muted hover:text-accent-600 sm:self-start dark:hover:text-accent-400"
           >
-            github.com/PixlGalaxy/Pixl
+            github.com/PixlGalaxy/Lynx
           </button>
         </div>
 

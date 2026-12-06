@@ -15,7 +15,7 @@ use super::{
 use crate::{player::state::Status, sources::Sources};
 
 /// Public source code of Lynx (same link as the panel's support card).
-pub const SOURCE_URL: &str = "https://github.com/PixlGalaxy/Pixl";
+pub const SOURCE_URL: &str = "https://github.com/PixlGalaxy/Lynx";
 pub const DEVELOPER_URL: &str = "https://github.com/PixlGalaxy";
 pub const HOST_URL: &str = "https://itzgalaxy.com";
 
