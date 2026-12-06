@@ -2233,7 +2233,18 @@ async fn seek_bar_hold_is_shared_by_a_jam_and_ends_with_the_track() {
     h.fake.set_voice(BOSS, Some(LOUNGE));
     let (ana, _) = h.login("ana", Some(VOICE)).await;
     let (boss, _) = h.login("boss", Some(LOUNGE)).await;
-    detached_player(&h, VOICE, &["a", "b", "c"]);
+    // Deep on purpose. This test resumes playback, and with no audio backend the player drops each
+    // unplayable track and moves on in well under a second: a three-track queue drains while the
+    // WebSocket steps below run, leaving the skip with nothing to skip. The extra tracks are only
+    // runway, the assertions never look past "Song a".
+    detached_player(
+        &h,
+        VOICE,
+        &[
+            "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
+            "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z",
+        ],
+    );
     detached_player(&h, LOUNGE, &["x"]);
     let (s, v) = h
         .call("POST", "/api/jam/create", Some(&ana), Some(json!({ "channelId": "100" })))
