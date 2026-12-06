@@ -1457,15 +1457,21 @@ fn detached_player(h: &Harness, channel: u64, ids: &[&str]) -> crate::player::Pl
 }
 
 /// Poll a GET until `ok` (jam changes reach the players asynchronously).
+///
+/// The budget is wall-clock, not a number of attempts: a CI runner with four cores running the
+/// whole suite in parallel propagates these changes far slower than a dev machine, and a fixed
+/// attempt count turned that into a flaky failure. A passing run still returns on the first match,
+/// so the generous deadline costs nothing.
 async fn eventually(h: &Harness, path: &str, token: &str, ok: impl Fn(&Value) -> bool) -> Value {
-    for _ in 0..200 {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
         let (s, v) = h.call("GET", path, Some(token), None).await;
         if s == StatusCode::OK && ok(&v) {
             return v;
         }
+        assert!(std::time::Instant::now() < deadline, "{path} never matched; last response: {v}");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("{path} never matched");
 }
 
 #[tokio::test]
