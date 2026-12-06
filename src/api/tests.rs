@@ -203,6 +203,11 @@ async fn harness_opts(
 ) -> Harness {
     let dir = std::env::temp_dir().join(format!("lynx-api-test-{}", uuid::Uuid::new_v4()));
     let mut cfg = crate::ai::test_util::config(dir);
+    // These tests start players in channels with nobody in them, and the actor clamps this to at
+    // least a second: with the shared default the empty-channel reaper pauses and drops the player
+    // part-way through a test on any runner slower than a dev machine. Nothing here exercises that
+    // path, so push it out of reach.
+    cfg.empty_channel_timeout_secs = 3600;
     cfg.discord_client_id = "4242".into();
     cfg.ai_enabled = ai_enabled;
     let config = Arc::new(cfg);
