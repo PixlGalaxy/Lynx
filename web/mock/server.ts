@@ -1,11 +1,12 @@
 // Fake Lynx backend for `pnpm dev:mock`. Runs inside the Vite dev server only (never bundled).
-// All songs, artists and lyric lines below are invented.
+// Songs and artists are real NoCopyrightSounds releases; the lyric lines below are invented.
 //
 // Flags (add them to the page URL):
 //   ?ai=0            features.ai = false
 //   ?role=member     no control, can add      ?role=dj  control, not manager
 //   ?empty=1         nothing playing          ?empty_channel=1  paused because the channel is empty
 //   ?lyrics=plain|none                        ?vote=1  vote skip in progress
+//   ?notice=0        hide the downtime banner (clean screenshots)
 //   ?outside=1       show the "open from Discord" screen
 //   ?lang=es         Discord locale reported at sign-in
 //   ?pip=1 / ?grid=1 start in picture-in-picture / grid layout (mock SDK; keys `p` / `g` toggle)
@@ -23,7 +24,9 @@
 // Keys in the browser (mock SDK): `v` moves you 100 -> 101 -> no voice -> 100 (socket `channel`
 // message + new state), `x` expires every session (the panel signs in again silently), `o` takes
 // the backend offline and back (/healthz and /api answer 502, sockets are dropped and refused).
+import { existsSync, readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { fileURLToPath } from 'node:url'
 import type { Plugin, ViteDevServer } from 'vite'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type {
@@ -55,6 +58,7 @@ type Flags = {
   aiTrack: boolean
   radio: 'off' | 'on' | 'job' | null
   seekHold: 'other' | 'cycle' | null
+  notice: boolean
 }
 
 function parseFlags(search: string): Flags {
@@ -73,6 +77,7 @@ function parseFlags(search: string): Flags {
     aiTrack: p.get('ai_track') === '1',
     radio: ['off', 'on', 'job'].includes(p.get('radio') ?? '') ? (p.get('radio') as 'off' | 'on' | 'job') : null,
     seekHold: p.get('seek_hold') === 'other' || p.get('seek_hold') === 'cycle' ? (p.get('seek_hold') as 'other' | 'cycle') : null,
+    notice: p.get('notice') !== '0',
   }
 }
 // Sessions are `mock.<epoch>.<flags>`; `x` bumps the epoch so every older session gets 401.
@@ -108,25 +113,27 @@ const USERS: Member[] = [
 const ME = USERS[0]!
 
 type Seed = { title: string; artists: string[]; dur: number; genres: string[]; origin?: Track['origin'] }
+// Real NoCopyrightSounds releases, so screenshots of the panel show music anyone may use.
+// Their cover art lives in mock/art/<index>.jpg and is served by the /mock/art route below.
 const CATALOG: Seed[] = [
-  { title: 'Night Drive', artists: ['Paper Lanterns'], dur: 214, genres: ['synthwave', 'electronic'] },
-  { title: 'Glass Harbor', artists: ['Mira Vale'], dur: 187, genres: ['indie pop'] },
-  { title: 'Static Bloom', artists: ['The Quiet Engines'], dur: 245, genres: ['indie rock', 'shoegaze'] },
-  { title: 'Copper Skies', artists: ['Juno Reyes', 'Tidepool'], dur: 202, genres: ['house'] },
-  { title: 'Low Tide Letters', artists: ['Ana Sorel'], dur: 263, genres: ['folk', 'acoustic'] },
-  { title: 'Runway Lights', artists: ['Neon Orchard'], dur: 176, genres: ['dance pop'] },
-  { title: 'Paper Moons', artists: ['Hollow Fields'], dur: 298, genres: ['dream pop'] },
-  { title: 'Concrete Garden', artists: ['Kito Blane'], dur: 191, genres: ['hip hop', 'lo-fi'] },
-  { title: 'Slow Satellites', artists: ['Echo Atlas'], dur: 322, genres: ['ambient'] },
-  { title: 'Marble Hearts', artists: ['Velvet Arcade'], dur: 208, genres: ['alt rock'] },
-  { title: 'Sundial', artists: ['Lua Marin'], dur: 233, genres: ['latin pop'], origin: 'spotify' },
-  { title: 'Wired Forest', artists: ['Bitmoss'], dur: 199, genres: ['electronic', 'idm'] },
-  { title: 'Harbor Lights (Live Session)', artists: ['Mira Vale'], dur: 251, genres: ['indie pop'], origin: 'youtube' },
-  { title: 'Orange Hour', artists: ['Calla Rift'], dur: 184, genres: ['r&b', 'soul'] },
-  { title: 'Midnight Ferry', artists: ['Paper Lanterns'], dur: 226, genres: ['synthwave'] },
-  { title: 'Gravel Roads', artists: ['Dusty Compass'], dur: 207, genres: ['country', 'americana'] },
-  { title: 'Polaroid Rain', artists: ['Hollow Fields'], dur: 241, genres: ['dream pop'] },
-  { title: 'Signal Fire', artists: ['The Quiet Engines'], dur: 219, genres: ['indie rock'] },
+  { title: 'Fearless', artists: ['Lost Sky'], dur: 212, genres: ['future bass', 'electronic'] },
+  { title: 'Royalty', artists: ['Egzod', 'Maestro Chives', 'Neoni'], dur: 193, genres: ['trap'] },
+  { title: 'Heroes Tonight (feat. Johnning)', artists: ['Janji', 'Johnning'], dur: 209, genres: ['progressive house'] },
+  { title: 'Mortals (feat. Laura Brehm)', artists: ['Warriyo', 'Laura Brehm'], dur: 234, genres: ['trap', 'melodic'] },
+  { title: 'Invincible', artists: ['DEAF KEV'], dur: 265, genres: ['melodic dubstep'] },
+  { title: 'Sky High', artists: ['Elektronomia'], dur: 221, genres: ['progressive house'] },
+  { title: 'Game Over', artists: ['Egzod', 'EMM'], dur: 187, genres: ['trap'] },
+  { title: 'Feelings', artists: ['Diviners', 'Azertion'], dur: 198, genres: ['future bass'] },
+  { title: 'Ark', artists: ['Star Party', 'Zookeepers'], dur: 215, genres: ['melodic dubstep'] },
+  { title: 'Outlaw (feat. Miss Mary)', artists: ["it's different", 'Miss Mary'], dur: 181, genres: ['trap'], origin: 'spotify' },
+  { title: 'Hold On', artists: ['Diamond Eyes'], dur: 246, genres: ['melodic dubstep'] },
+  { title: 'About You', artists: ['Ascence'], dur: 174, genres: ['future bass', 'chill'] },
+  { title: 'Get Over You (feat. Valentina Franco)', artists: ['JPB', 'Valentina Franco'], dur: 203, genres: ['future bass'], origin: 'youtube' },
+  { title: 'Breakdown', artists: ['Xaia', 'Rain Man', 'Oly'], dur: 190, genres: ['house'] },
+  { title: 'Blank (HYLO Remix)', artists: ['HYLO', 'Disfigure'], dur: 228, genres: ['dubstep'] },
+  { title: 'Deep In Paris', artists: ['LXNDER'], dur: 176, genres: ['house', 'deep house'] },
+  { title: 'Fearless Funk', artists: ['DR MØB', 'Chris Linton'], dur: 196, genres: ['funk', 'house'] },
+  { title: 'Unity (feat. Aloma Steele)', artists: ['Dropouts', 'Aloma Steele'], dur: 205, genres: ['dance pop'] },
 ]
 
 const COLORS = ['#0ea5e9', '#f59e0b', '#10b981', '#ef4444', '#64748b', '#14b8a6', '#f97316', '#84cc16', '#e11d48', '#0284c7']
@@ -225,17 +232,17 @@ const s = {
 }
 // A couple of upcoming songs were picked by the AI radio (they carry a reason).
 const MOCK_REASONS: Record<number, TrackReason> = {
-  2: { key: 'because_you_like', params: { name: 'Paper Lanterns' } },
+  2: { key: 'because_you_like', params: { name: 'Lost Sky' } },
   4: { key: 'similar_listeners', params: {} },
 }
 // Lists the queue came from (Playing from / stacked covers of the Queue tab): the current song and
 // a few upcoming ones come from a Spotify playlist, then an album and a SoundCloud set (no cover).
 type MockList = Omit<TrackSource, 'index'>
 const MOCK_LISTS: MockList[] = [
-  { name: 'Late Night Drive', imageUrl: '/mock/art/14.svg', platform: 'spotify', url: 'https://open.spotify.com/playlist/mocklate', total: 64 },
-  { name: 'Glass Harbor (Deluxe Edition)', imageUrl: '/mock/art/1.svg', platform: 'youtube_music', url: 'https://music.youtube.com/browse/MPREbmockglass', total: 12 },
-  { name: 'Basement Tapes Vol. 2', imageUrl: null, platform: 'soundcloud', url: 'https://soundcloud.com/mock/sets/basement-tapes', total: 9 },
-  { name: 'Focus Flow', imageUrl: '/mock/art/8.svg', platform: 'apple_music', url: 'https://music.apple.com/us/playlist/pl.mockfocus', total: 40 },
+  { name: 'NCS: Gaming', imageUrl: '/mock/art/14.svg', platform: 'spotify', url: 'https://open.spotify.com/playlist/mockncsgaming', total: 64 },
+  { name: 'Royalty (Deluxe Edition)', imageUrl: '/mock/art/1.svg', platform: 'youtube_music', url: 'https://music.youtube.com/browse/MPREbmockroyalty', total: 12 },
+  { name: 'Copyright Free Mixes', imageUrl: null, platform: 'soundcloud', url: 'https://soundcloud.com/mock/sets/copyright-free', total: 9 },
+  { name: 'NCS Release Radar', imageUrl: '/mock/art/8.svg', platform: 'apple_music', url: 'https://music.apple.com/us/playlist/pl.mockncsradar', total: 40 },
 ]
 const fromList = (list: MockList, index: number): TrackSource => ({ ...list, index })
 // Upcoming position -> [list, index in the list, requester] (positions 2 and 4 are radio picks).
@@ -519,10 +526,10 @@ function runAiJob(prompt?: string) {
     s.ai.job = { ...s.ai.job, phase, canCancel: phase !== 'ready' }
     if (phase === 'ready') {
       const reasons: TrackReason[] = [
-        { key: 'because_you_like', params: { name: 'Paper Lanterns' } },
+        { key: 'because_you_like', params: { name: 'Lost Sky' } },
         { key: 'similar_listeners', params: {} },
         { key: 'your_favorite', params: {} },
-        prompt ? { key: 'matches_prompt', params: { prompt } } : { key: 'because_you_like', params: { name: 'Hollow Fields' } },
+        prompt ? { key: 'matches_prompt', params: { prompt } } : { key: 'because_you_like', params: { name: 'Elektronomia' } },
       ]
       for (const r of reasons) {
         const seed = CATALOG[Math.floor(Math.random() * CATALOG.length)]!
@@ -611,7 +618,7 @@ function initPlaylists(search: string) {
   if (savedPlaylists) return
   const mode = new URLSearchParams(search).get('playlists')
   const now = Math.floor(Date.now() / 1000)
-  const names = ['Late Night Drive', 'Focus Flow', 'Sunday Acoustic', 'Glass Harbor (Deluxe)', 'Gym Rotation', 'Old Favorites']
+  const names = ['NCS: Gaming', 'NCS Release Radar', 'Copyright Free Mixes', 'Royalty (Deluxe)', 'Gym Rotation', 'Old Favorites']
   savedPlaylists =
     mode === 'none'
       ? []
@@ -730,10 +737,10 @@ async function handle(req: IncomingMessage, url: URL, f: Flags, session: string 
         privacy: 'https://lynx.example.com/privacy',
         support: 'https://lynx.example.com/support',
       },
-      ...mockNotices(),
+      ...mockNotices(f),
     }
   }
-  if (path === '/notices') return mockNotices()
+  if (path === '/notices') return mockNotices(f)
   // Mock-only controls, driven by the keys in mock/discord-sdk.ts.
   if (method === 'POST' && path === '/mock/voice') {
     const order = ['100', '101', null]
@@ -1249,6 +1256,13 @@ export function mockApi(): Plugin {
 
       server.middlewares.use('/mock/art', (req, res) => {
         const index = Number(/(\d+)/.exec(req.url ?? '')?.[1] ?? 0)
+        // Real cover art when mock/art/<index>.jpg is on disk, generated squares otherwise, so
+        // the mock still works in a checkout without the images.
+        const file = fileURLToPath(new URL(`./art/${index}.jpg`, import.meta.url))
+        if (existsSync(file)) {
+          res.setHeader('Content-Type', 'image/jpeg')
+          return res.end(readFileSync(file))
+        }
         res.setHeader('Content-Type', 'image/svg+xml')
         res.end(artSvg(index))
       })
@@ -1315,8 +1329,9 @@ export function mockApi(): Plugin {
   }
 }
 
-/** A scheduled downtime two hours from now (the banner under the tab bar). */
-function mockNotices() {
+/** A scheduled downtime two hours from now (the banner under the tab bar); `?notice=0` hides it. */
+function mockNotices(f: Flags) {
+  if (!f.notice) return { notices: [], maintenance: false }
   const start = Math.ceil((Date.now() + 2 * 3_600_000) / 600_000) * 600_000
   return {
     notices: [
