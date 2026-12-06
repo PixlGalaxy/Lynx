@@ -1,6 +1,6 @@
 [package]
 name = "lynx"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 publish = false
 description = "Lynx: Discord music bot with an embedded Activity panel"
