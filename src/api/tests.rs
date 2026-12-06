@@ -2275,14 +2275,14 @@ async fn seek_bar_hold_is_shared_by_a_jam_and_ends_with_the_track() {
         )
         .await;
     assert_eq!((s, code(&v)), (StatusCode::CONFLICT, "seek_held"), "{v}");
-    let (_, v) = h.call("GET", "/api/player?channelId=101", Some(&boss), None).await;
-    assert_eq!(v["seekHold"]["holder"]["id"], ANA.to_string());
+    let (_, held) = h.call("GET", "/api/player?channelId=101", Some(&boss), None).await;
+    assert_eq!(held["seekHold"]["holder"]["id"], ANA.to_string());
 
     // A new shared track ends it.
     let (s, v) = h
         .call("POST", "/api/player/skip", Some(&boss), Some(json!({ "channelId": "101" })))
         .await;
-    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}; the member player was {held}");
     assert_eq!(next_of(&mut b, "seek_hold").await["holder"], Value::Null);
     assert_eq!(next_of(&mut a, "seek_hold").await["holder"]["id"], ANA.to_string());
     assert_eq!(next_of(&mut a, "seek_hold").await["holder"], Value::Null);
