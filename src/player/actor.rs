@@ -1385,15 +1385,24 @@ impl Player {
                     }
                     if let Some((timings, begun)) = p.startup.take() {
                         record_start_stats(&timings, begun);
-                        let id = p.playable.played_youtube_id.as_deref().unwrap_or(&p.playable.page_url);
+                        let now = Instant::now();
+                        let info = &p.entry.info;
+                        let by = if info.artists.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" by {}", info.artists.join(", "))
+                        };
                         info!(
                             guild = self.guild_id,
-                            uid = %p.entry.uid,
-                            track = id,
-                            prefetch = timings.prefetch,
-                            "track start: {}",
-                            timings.summary(begun, Instant::now())
+                            channel = self.voice_channel_id,
+                            "track start: {:?}{by} ({}ms{})",
+                            info.title,
+                            timings.total(begun, now).as_millis(),
+                            if timings.prefetch { ", prefetched" } else { "" },
                         );
+                        // The per-stage breakdown, for when a start is slow: LOG_LEVEL=info,lynx::player=debug.
+                        let id = p.playable.played_youtube_id.as_deref().unwrap_or(&p.playable.page_url);
+                        debug!(uid = %p.entry.uid, track = id, "track start timings: {}", timings.summary(begun, now));
                     }
                 }
                 if self.jam.is_some() {

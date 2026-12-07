@@ -81,6 +81,13 @@ impl PrepareTimings {
     pub fn summary(&self, begun: Instant, playable: Instant) -> StartupSummary<'_> {
         StartupSummary { t: self, begun, playable }
     }
+
+    /// How long the listeners waited: from the request, or for a prefetched track from when it was
+    /// asked to play (its input build).
+    pub fn total(&self, begun: Instant, playable: Instant) -> Duration {
+        let from = if self.prefetch { begun } else { self.requested };
+        playable.saturating_duration_since(from)
+    }
 }
 
 /// How the YouTube Music metadata lookup went, as far as `prepare` saw it.
@@ -124,9 +131,7 @@ impl fmt::Display for StartupSummary<'_> {
             ms(self.playable.saturating_duration_since(self.begun)),
             t.head.label(),
         )?;
-        // A prefetched track was asked to play when its input was built.
-        let from = if t.prefetch { self.begun } else { t.requested };
-        write!(f, " total={}ms", ms(self.playable.saturating_duration_since(from)))
+        write!(f, " total={}ms", ms(t.total(self.begun, self.playable)))
     }
 }
 
