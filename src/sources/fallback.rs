@@ -34,6 +34,8 @@ pub fn fallback_worthy(e: &SourceError) -> bool {
         "no longer available",
         "members-only",
         "join this channel",
+        // YouTube Music songs only Premium members can play; a regular upload usually plays.
+        "music premium",
         "no audio stream",
     ];
     let SourceError::Unavailable(reason) = e else {
@@ -220,6 +222,7 @@ mod tests {
             "Sign in to confirm your age",
             "This video contains content from X, who has blocked it in your country on copyright grounds",
             "No audio stream",
+            "This video is only available to Music Premium members",
         ] {
             assert!(fallback_worthy(&SourceError::Unavailable(r.into())), "{r}");
         }
