@@ -50,9 +50,7 @@ log_format() { # $1: the level exactly as tracing prints it, colour included
     echo 'access_log /dev/stdout lynx_error if=$log_error;'
 } > "$LOG_CONF"
 
-# UTC like the bot's own timestamps, whatever TZ the container got (TZ only sets the default of
-# the update schedule's time zone for the bot).
-TZ=UTC nginx -c /etc/nginx/nginx.conf -g 'daemon off;' &
+nginx -c /etc/nginx/nginx.conf -g 'daemon off;' &
 NGINX_PID=$!
 
 /app/lynx &

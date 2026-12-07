@@ -7,6 +7,7 @@ mod config;
 mod discord;
 mod i18n;
 mod limits;
+mod log_time;
 mod logs;
 mod names;
 mod notices;
@@ -83,7 +84,11 @@ async fn main() -> Result<()> {
         tracing_subscriber::registry()
             .with(filter)
             // Server and channel ids in log fields show as names (see `names`).
-            .with(tracing_subscriber::fmt::layer().fmt_fields(names::NamedFields))
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_timer(log_time::LocalTimer::from_env())
+                    .fmt_fields(names::NamedFields),
+            )
             .with(logs::TeeLayer)
             .init();
     }
