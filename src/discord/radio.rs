@@ -1,8 +1,8 @@
-//! Discord side of the AI radio: `/ai`, the "Start radio" / "Stop radio" / "Cancel" buttons and
+//! Discord side of the AI radio: `/radio`, the "Start radio" / "Stop radio" / "Cancel" buttons and
 //! the "Radio is picking songs" card that follows the job. Every rule lives in `player::radio`;
 //! this module only turns its results into messages.
 //!
-//! `/ai` takes its choices as slash command options (prompt, mix, blend). The approved design is
+//! `/radio` takes its choices as slash command options (prompt, mix, blend). The approved design is
 //! a modal (Label + Text Input, Radio Group, Checkbox); [`radio_modal`] and [`parse_radio_modal`]
 //! build and read it, but serenity 0.12 parses modal submits into action rows and drops the values
 //! of Label children, so the modal is not wired until the raw submit payload can be read
@@ -36,7 +36,7 @@ use crate::{
     },
 };
 
-/// Answer `/ai` with the modal instead of reading command options (see the module docs).
+/// Answer `/radio` with the modal instead of reading command options (see the module docs).
 pub const USE_MODAL: bool = false;
 pub const MODAL_ID: &str = "ai:modal";
 const PROMPT_ID: &str = "prompt";
@@ -57,7 +57,7 @@ pub const PHASE_LINES: [AiPhase; 6] = [
     AiPhase::Resolving,
 ];
 
-/// What the user asked for in `/ai` (options or modal).
+/// What the user asked for in `/radio` (options or modal).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RadioForm {
     pub prompt: Option<String>,
@@ -225,7 +225,7 @@ fn start_error(ctx: &RadioCtx, vc: u64, e: &RadioApiError) -> Message {
     }
 }
 
-/// `/ai` (after reading the options or the modal) and the "Start radio" button: start in the
+/// `/radio` (after reading the options or the modal) and the "Start radio" button: start in the
 /// user's voice channel and follow the job on a public card.
 pub async fn start(ctx: &RadioCtx<'_>, form: RadioForm) {
     let lynx = ctx.lynx;

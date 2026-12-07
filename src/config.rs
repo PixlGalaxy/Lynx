@@ -40,7 +40,7 @@ pub struct Config {
     pub lastfm_api_key: Option<String>,
     pub musicbrainz_user_agent: Option<String>,
 
-    /// AI features (/ai radio, Like/Dislike, listening history). Ollama is optional on top of this:
+    /// AI features (/radio, Like/Dislike, listening history). Ollama is optional on top of this:
     /// without it the radio uses only the recommendation algorithm.
     pub ai_enabled: bool,
     pub ollama_url: Option<String>,

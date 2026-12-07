@@ -537,7 +537,7 @@
       },
       "ai": {
         "description": "Enciende la radio IA, con un texto opcional. Úsalo otra vez o usa /stop para apagarla.",
-        "example": "/ai prompt:música tranquila para estudiar"
+        "example": "/radio prompt:música tranquila para estudiar"
       }
     },
     "accessNote": "Control significa que el comando sigue el modo de control del servidor. Voto significa que puede necesitar votos del canal.",
@@ -641,7 +641,7 @@
       "title": "Si lo desactivas",
       "items": [
         "No se guarda nada nuevo.",
-        "Me gusta, No me gusta y /ai se desactivan para ti.",
+        "Me gusta, No me gusta y /radio se desactivan para ti.",
         "Quedas fuera de las recomendaciones de los demás.",
         "Las playlists nuevas no se guardan en tu pestaña Playlists."
       ]
@@ -826,7 +826,7 @@
     },
     "radio": {
       "card": {
-        "body": "Va agregando canciones elegidas según tus gustos y los de la gente del canal que tiene el historial activado. La primera canción entra en la cola al momento y se agregan más cuando quedan menos de 3. Una indicación opcional orienta lo que elige. Para encenderla necesitas el historial activado; al apagarla, las canciones ya en cola se quedan. No funciona durante un jam. En Discord, /ai también deja elegir la mezcla (sobre todo tus favoritas, equilibrada o música nueva) y desactivar la mezcla de gustos del canal.",
+        "body": "Va agregando canciones elegidas según tus gustos y los de la gente del canal que tiene el historial activado. La primera canción entra en la cola al momento y se agregan más cuando quedan menos de 3. Una indicación opcional orienta lo que elige. Para encenderla necesitas el historial activado; al apagarla, las canciones ya en cola se quedan. No funciona durante un jam. En Discord, /radio también deja elegir la mezcla (sobre todo tus favoritas, equilibrada o música nueva) y desactivar la mezcla de gustos del canal.",
         "example": "Enciendes la radio con \"música tranquila para estudiar\". Pone una primera canción al momento y sigue agregando otras parecidas hasta que alguien la apaga."
       },
       "picks": {
@@ -840,7 +840,7 @@
     },
     "account": {
       "privacy": {
-        "body": "Con tu historial activado, Lynx guarda las últimas 2000 canciones distintas que pediste y tus votos de Me gusta y No me gusta, para tu radio y para recomendaciones anónimas. Desactivarlo deja de registrar y desactiva Me gusta, No me gusta, /ai y el guardado de playlists para ti, pero conserva lo que ya está guardado; para borrarlo usa Borrar mis datos.",
+        "body": "Con tu historial activado, Lynx guarda las últimas 2000 canciones distintas que pediste y tus votos de Me gusta y No me gusta, para tu radio y para recomendaciones anónimas. Desactivarlo deja de registrar y desactiva Me gusta, No me gusta, /radio y el guardado de playlists para ti, pero conserva lo que ya está guardado; para borrarlo usa Borrar mis datos.",
         "example": "Desactivas el historial. Tus próximas canciones no se registran y Me gusta queda desactivado, pero tus playlists guardadas y tus gustos siguen hasta que los borres."
       },
       "danger": {

@@ -537,7 +537,7 @@
       },
       "ai": {
         "description": "Starts the AI radio, with an optional prompt. Use it again or /stop to end it.",
-        "example": "/ai prompt:calm music to study"
+        "example": "/radio prompt:calm music to study"
       }
     },
     "accessNote": "Control means the command follows the server's control mode. Vote means it can need votes from the channel.",
@@ -641,7 +641,7 @@
       "title": "When it is off",
       "items": [
         "Nothing new is saved.",
-        "Like, Dislike and /ai are turned off for you.",
+        "Like, Dislike and /radio are turned off for you.",
         "You are left out of other people's recommendations.",
         "New playlists are not saved to your Playlists tab."
       ]
@@ -826,7 +826,7 @@
     },
     "radio": {
       "card": {
-        "body": "Keeps adding songs picked from your taste and the taste of the people in the channel whose history is on. The first song is queued right away and more are added when fewer than 3 are left. An optional prompt steers the picks. Starting it needs your history on; stopping it keeps the songs already queued. It can't run during a jam. In Discord, /ai also lets you choose the mix (mostly your favorites, balanced or new music) and turn off blending the channel's taste.",
+        "body": "Keeps adding songs picked from your taste and the taste of the people in the channel whose history is on. The first song is queued right away and more are added when fewer than 3 are left. An optional prompt steers the picks. Starting it needs your history on; stopping it keeps the songs already queued. It can't run during a jam. In Discord, /radio also lets you choose the mix (mostly your favorites, balanced or new music) and turn off blending the channel's taste.",
         "example": "You start the radio with \"calm music to study\". It queues a first song at once and keeps adding similar ones until someone stops it."
       },
       "picks": {
@@ -840,7 +840,7 @@
     },
     "account": {
       "privacy": {
-        "body": "With your history on, Lynx keeps the last 2000 different songs you requested and your Like and Dislike votes, for your radio and anonymous recommendations. Turning it off records nothing new and turns off Like, Dislike, /ai and playlist saving for you, but keeps what is already stored; use Delete my data for that.",
+        "body": "With your history on, Lynx keeps the last 2000 different songs you requested and your Like and Dislike votes, for your radio and anonymous recommendations. Turning it off records nothing new and turns off Like, Dislike, /radio and playlist saving for you, but keeps what is already stored; use Delete my data for that.",
         "example": "You turn history off. Your next songs are not recorded and Like is disabled, but your saved playlists and taste stay until you delete them."
       },
       "danger": {

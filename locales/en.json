@@ -296,7 +296,7 @@
       "no_invite_permission": { "title": "I cannot create invites here.", "body": "Invite to jam needs the Create Invite permission in {channel}." },
       "radio_unavailable": { "title": "The radio is not available.", "body": "The AI radio is turned off on this bot." },
       "radio_no_permission": { "title": "You cannot change this radio.", "body": "Only the person who started it, DJs and managers can." },
-      "radio_not_active": { "title": "The radio is not on.", "body": "Start one with `/ai`." },
+      "radio_not_active": { "title": "The radio is not on.", "body": "Start one with `/radio`." },
       "radio_nothing_to_cancel": { "title": "Nothing to cancel.", "body": "The radio already finished picking songs." },
       "nothing_to_shuffle": { "title": "There is nothing to shuffle.", "body": "Add more songs to the queue first." },
       "already_paused": { "title": "The music is already paused.", "body": "Use `/resume` to continue." },
@@ -376,7 +376,7 @@
         "description": "Show the lyrics of the current song or of a search",
         "query": "Song name (optional)"
       },
-      "ai": {
+      "radio": {
         "description": "Start a radio based on your taste",
         "prompt": "What do you want to hear? (optional)",
         "mix": "Your favorites, a balance or new music (default: balanced)",

@@ -33,7 +33,7 @@ fn cmd(name: &str, i18n: &I18n, options: Vec<Value>) -> Value {
 }
 
 /// Every slash command, in the bot's language. `entry_point` adds the Activity launch command
-/// (main bot only); `ai` adds `/ai` (AI_ENABLED).
+/// (main bot only); `ai` adds `/radio` (AI_ENABLED).
 pub fn definitions(i18n: &I18n, entry_point: bool, ai: bool) -> Value {
     let d = |key: &str| i18n.t(key, &[]);
     let position = |key: &str| {
@@ -101,21 +101,21 @@ pub fn definitions(i18n: &I18n, entry_point: bool, ai: bool) -> Value {
     Value::Array(list)
 }
 
-/// `/ai`: options for prompt, mix and blend (or none when the modal asks for them).
+/// `/radio`: options for prompt, mix and blend (or none when the modal asks for them).
 fn ai_command(i18n: &I18n) -> Value {
     if super::radio::USE_MODAL {
-        return cmd("ai", i18n, vec![]);
+        return cmd("radio", i18n, vec![]);
     }
     let d = |key: &str| i18n.t(key, &[]);
-    let mut prompt = opt(STRING, "prompt", d("bot.cmd.ai.prompt"), false);
+    let mut prompt = opt(STRING, "prompt", d("bot.cmd.radio.prompt"), false);
     prompt["max_length"] = json!(200);
-    let mut mix = opt(STRING, "mix", d("bot.cmd.ai.mix"), false);
+    let mut mix = opt(STRING, "mix", d("bot.cmd.radio.mix"), false);
     mix["choices"] = json!(["favorites", "balanced", "discover"]
         .iter()
         .map(|v| json!({ "name": d(&format!("bot.radio.mix.{v}")), "value": v }))
         .collect::<Vec<_>>());
-    let blend = opt(BOOLEAN, "blend", d("bot.cmd.ai.blend"), false);
-    cmd("ai", i18n, vec![prompt, mix, blend])
+    let blend = opt(BOOLEAN, "blend", d("bot.cmd.radio.blend"), false);
+    cmd("radio", i18n, vec![prompt, mix, blend])
 }
 
 /// Stable 64-bit FNV-1a of the JSON (no extra dependency; only used to detect changes).
@@ -317,12 +317,12 @@ mod tests {
         assert_ne!(hash(&defs), hash(&definitions(&I18n::load("es").unwrap(), true, false)));
         assert_eq!(hash(&defs).len(), 16);
 
-        // /ai only with AI_ENABLED, before panel; it changes the hash.
+        // /radio only with AI_ENABLED, before panel; it changes the hash.
         let with_ai = definitions(&i18n, true, true);
         let ai_list = with_ai.as_array().unwrap();
         assert_eq!(ai_list.len(), list.len() + 1);
         let ai = &ai_list[ai_list.len() - 3];
-        assert_eq!(ai["name"], "ai");
+        assert_eq!(ai["name"], "radio");
         assert_eq!(ai_list[ai_list.len() - 2]["name"], "panel");
         assert_ne!(hash(&with_ai), hash(&defs));
         for o in ai["options"].as_array().unwrap() {

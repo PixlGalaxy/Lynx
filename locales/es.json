@@ -296,7 +296,7 @@
       "no_invite_permission": { "title": "No puedo crear invitaciones aquí.", "body": "Invitar al jam necesita el permiso Crear invitación en {channel}." },
       "radio_unavailable": { "title": "La radio no está disponible.", "body": "La radio con IA está desactivada en este bot." },
       "radio_no_permission": { "title": "No puedes cambiar esta radio.", "body": "Solo quien la inició, los DJs y los administradores pueden hacerlo." },
-      "radio_not_active": { "title": "La radio no está encendida.", "body": "Inicia una con `/ai`." },
+      "radio_not_active": { "title": "La radio no está encendida.", "body": "Inicia una con `/radio`." },
       "radio_nothing_to_cancel": { "title": "No hay nada que cancelar.", "body": "La radio ya terminó de elegir canciones." },
       "nothing_to_shuffle": { "title": "No hay nada que mezclar.", "body": "Primero agrega más canciones a la cola." },
       "already_paused": { "title": "La música ya está en pausa.", "body": "Usa `/resume` para continuar." },
@@ -376,7 +376,7 @@
         "description": "Muestra la letra de la canción actual o de una búsqueda",
         "query": "Nombre de la canción (opcional)"
       },
-      "ai": {
+      "radio": {
         "description": "Inicia una radio basada en tus gustos",
         "prompt": "¿Qué quieres escuchar? (opcional)",
         "mix": "Tus favoritas, un equilibrio o música nueva (por defecto: equilibrado)",

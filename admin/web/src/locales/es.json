@@ -184,7 +184,7 @@
   "tweaks": {
     "intro": "Interruptores en tiempo real. Se aplican al momento, sin reiniciar, y se mantienen tras un reinicio.",
     "maintenance": "Modo mantenimiento",
-    "maintenanceHint": "Rechaza canciones nuevas (/play, /ai, agregar desde el panel) con el aviso actual. La música que ya suena sigue sonando.",
+    "maintenanceHint": "Rechaza canciones nuevas (/play, /radio, agregar desde el panel) con el aviso actual. La música que ya suena sigue sonando.",
     "pauseYtdlp": "Pausar la actualización automática de yt-dlp",
     "pauseYtdlpHint": "Omite la actualización diaria. La verificación manual de abajo sigue funcionando.",
     "ytdlpTitle": "yt-dlp",

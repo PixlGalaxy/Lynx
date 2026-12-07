@@ -69,7 +69,7 @@ pub const COMMANDS: [&str; 20] = [
     "loop",
     "volume",
     "lyrics",
-    "ai",
+    "radio",
     "invite",
     "about",
     "panel",

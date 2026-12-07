@@ -1,7 +1,7 @@
 //! Admin API handlers. Everything here needs a signed-in admin ([`Admin`]).
 //!
 //! Runtime tweaks (no restart, nothing that reads secrets or runs arbitrary commands):
-//! - maintenance mode: refuse new songs (`/play`, `/ai`, panel adds) with the notice text;
+//! - maintenance mode: refuse new songs (`/play`, `/radio`, panel adds) with the notice text;
 //!   what is playing keeps playing;
 //! - pause the daily yt-dlp self-update;
 //! - check for a yt-dlp update now (the same GitHub release check the daily task does);

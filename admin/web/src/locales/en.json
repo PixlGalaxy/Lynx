@@ -184,7 +184,7 @@
   "tweaks": {
     "intro": "Runtime switches. They apply at once, without a restart, and are kept across restarts.",
     "maintenance": "Maintenance mode",
-    "maintenanceHint": "Refuses new songs (/play, /ai, adding from the panel) with the current notice. Music that is already playing keeps going.",
+    "maintenanceHint": "Refuses new songs (/play, /radio, adding from the panel) with the current notice. Music that is already playing keeps going.",
     "pauseYtdlp": "Pause yt-dlp self-update",
     "pauseYtdlpHint": "Skips the daily automatic update. A manual check below still works.",
     "ytdlpTitle": "yt-dlp",

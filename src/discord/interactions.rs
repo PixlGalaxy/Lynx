@@ -356,7 +356,7 @@ async fn command(lynx: &Lynx, http: &Http, cmd: &CommandInteraction) {
     if cmd.data.name == "panel" {
         return inv.launch_panel().await;
     }
-    if cmd.data.name == "ai" {
+    if cmd.data.name == "radio" {
         if let Some(m) = inv.maintenance() {
             return inv.send(m).await;
         }

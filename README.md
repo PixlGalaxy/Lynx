@@ -6,7 +6,7 @@ A Discord music bot with a built-in panel that opens as a Discord Activity.
 - Manage the queue, seek, read synced lyrics and change settings from the Activity panel.
 - Resumes where it left off after a restart, as long as someone is still in the voice channel.
 - Can run several bots at once, so different voice channels in the same server each get their own music.
-- Optional AI radio (`/ai`) based on your listening history, powered by your own Ollama server.
+- Optional AI radio (`/radio`) based on your listening history, powered by your own Ollama server.
 
 > Work in progress: this branch is a full rewrite of the previous PIXL/Rawon bot.
 
@@ -117,7 +117,7 @@ Sections:
 - **Activity**: the last hour (per minute) and the last 24 hours (per 15 minutes): slash commands by name, button clicks, panel requests by route group, tracks started and failed, searches, yt-dlp resolves with average and p95 resolve time and time to first audio, rate-limit refusals, warnings and errors. Kept in memory only (a restart starts from zero).
 - **Logs**: the bot's log live (the last 2000 lines, then new ones as they come), with level colors, filters by level, source and text, pause, clear and download. Anything that looks like a token, an `Authorization` or `Cookie` value or a session token is redacted before it reaches the viewer.
 - **Notices**: create, edit and delete notices of type scheduled downtime, information or warning, with a title, a message, a start time, a duration or end time, an optional "show from" time (default: right away) and an active switch. Times are entered in your local time and stored in UTC. The soonest visible notice is added as a small line to every message the bot sends in Discord (Discord timestamps, so each user reads it in their own time zone), and appears as a banner at the top of the Activity panel (live; each user can hide it). Notices disappear on their own after the end time and are deleted 30 days later. The **Automatic update notices** card at the bottom announces image updates by itself (see below).
-- **Tweaks** (no restart, kept across restarts): maintenance mode (new songs are refused in `/play`, `/ai` and the panel, with the notice; what is playing keeps playing), pause the daily yt-dlp self-update, check for a yt-dlp update now, clear the in-memory stream URL cache, clear the lookup cache (saved searches, list pages, YouTube matches).
+- **Tweaks** (no restart, kept across restarts): maintenance mode (new songs are refused in `/play`, `/radio` and the panel, with the notice; what is playing keeps playing), pause the daily yt-dlp self-update, check for a yt-dlp update now, clear the in-memory stream URL cache, clear the lookup cache (saved searches, list pages, YouTube matches).
 
 Security: both the username and the password are compared in constant time (or the password is checked against the Argon2 hash); sign-ins are limited to 5 per minute per address (and 30 per minute overall); the session is a random token in an `HttpOnly`, `SameSite=Strict` cookie (`Secure` over HTTPS) that expires after 12 hours (a restart signs you out); every change needs a custom header and a same-origin request (CSRF). The admin panel cannot read settings or secrets and cannot run commands.
 

@@ -1991,7 +1991,7 @@ async fn ai_radio_starts_are_rate_limited_per_user() {
     }
     let (s, v) = h.call("POST", "/api/ai/start", Some(&ana), Some(start)).await;
     assert_eq!((s, code(&v)), (StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
-    // Shared with the Discord `/ai` (same limiter).
+    // Shared with the Discord `/radio` (same limiter).
     assert!(!h.state.app.limits.ai.allow(ANA));
     assert!(h.state.app.limits.ai.allow(BOSS));
 }
