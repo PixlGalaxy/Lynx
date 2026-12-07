@@ -407,6 +407,7 @@ mod tests {
             played_youtube_id: Some("x".into()),
             fallback_reason: None,
             late_music: None,
+            closest: None,
             timings: PrepareTimings::new(tokio::time::Instant::now()),
         }
     }

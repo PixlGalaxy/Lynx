@@ -4,7 +4,7 @@
 use std::{collections::HashSet, time::Duration};
 
 use serde::{Deserialize, Serialize};
-use tracing::debug;
+use tracing::{debug, info};
 
 use super::{
     text::{contains_phrase, normalize, tokens},
@@ -13,11 +13,14 @@ use super::{
 };
 use crate::store::Store;
 
-pub const CACHE_NS: &str = "yt_match";
+/// v2: matches made before the duration rule may be another recording.
+pub const CACHE_NS: &str = "yt_match_v2";
 /// Minimum score to accept a candidate at all.
 pub const ACCEPT: i32 = 45;
 /// Score that ends the search early (no need for the text search).
 pub const CONFIDENT: i32 = 85;
+/// Larger duration gaps mean another recording (another remix, cut or live take).
+pub const MAX_DURATION_DIFF_MS: u64 = 30_000;
 
 /// Words that mark a different recording when the source title does not have them.
 const VARIANTS: &[&str] = &[
@@ -207,6 +210,49 @@ pub fn best<'a>(src: &TrackInfo, cands: &'a [Candidate]) -> Option<(&'a Candidat
         .filter(|(_, s)| *s >= ACCEPT)
 }
 
+/// The durations are within [`MAX_DURATION_DIFF_MS`] (or one of them is unknown): it can be the
+/// same recording. A longer gap is another cut or another remix, whatever the title says.
+pub fn duration_fits(src: &TrackInfo, cand: &TrackInfo) -> bool {
+    match (src.duration_ms, cand.duration_ms) {
+        (Some(a), Some(b)) => a.abs_diff(b) <= MAX_DURATION_DIFF_MS,
+        _ => true,
+    }
+}
+
+/// Best candidate above `ACCEPT` that can be the same recording (see [`duration_fits`]).
+pub fn best_exact<'a>(src: &TrackInfo, cands: &'a [Candidate]) -> Option<(&'a Candidate, i32)> {
+    cands
+        .iter()
+        .filter(|c| duration_fits(src, &c.track))
+        .map(|c| (c, score(src, c)))
+        .max_by_key(|(_, s)| *s)
+        .filter(|(_, s)| *s >= ACCEPT)
+}
+
+/// What to play for a catalog track.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pick {
+    /// The same recording.
+    Exact(usize),
+    /// No candidate can be the same recording: the best scoring one, played with a notice.
+    Closest(usize),
+}
+
+/// Choose among the candidates: the best exact one, else the best one at all (still above
+/// `ACCEPT`), else nothing.
+pub fn pick(src: &TrackInfo, cands: &[Candidate]) -> Option<Pick> {
+    let scored: Vec<(usize, i32)> =
+        cands.iter().enumerate().map(|(i, c)| (i, score(src, c))).filter(|(_, s)| *s >= ACCEPT).collect();
+    let top = |exact: bool| {
+        scored
+            .iter()
+            .filter(|(i, _)| !exact || duration_fits(src, &cands[*i].track))
+            .max_by_key(|(_, s)| *s)
+            .map(|(i, _)| *i)
+    };
+    top(true).map(Pick::Exact).or_else(|| top(false).map(Pick::Closest))
+}
+
 /// The text query used for the song search.
 pub fn query_for(src: &TrackInfo) -> String {
     // Drop "(feat. X)" / "(with X)" groups but keep the original casing and other brackets.
@@ -246,12 +292,35 @@ pub fn cache_key(src: &TrackInfo) -> Option<String> {
         .or_else(|| (src.origin == TrackOrigin::AppleMusic && !src.url.is_empty()).then(|| format!("am:{}", src.url)))
 }
 
-/// Find the YouTube video for a Spotify track. Returns the source track with `youtube_id` set.
-pub async fn find(yt: &YouTube, store: &Store, ttl: Duration, src: &TrackInfo) -> SourceResult<TrackInfo> {
+/// The result of [`find`].
+#[derive(Debug, Clone)]
+pub struct Match {
+    /// The source track with `youtube_id` set.
+    pub track: TrackInfo,
+    /// Set when no upload can be the same recording and the closest one plays instead.
+    pub closest: Option<Closest>,
+}
+
+/// The upload played when the exact recording was not found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Closest {
+    pub title: String,
+    pub duration_ms: Option<u64>,
+}
+
+fn has_exact_confident(src: &TrackInfo, cands: &[Candidate]) -> bool {
+    best_exact(src, cands).is_some_and(|(_, s)| s >= CONFIDENT)
+}
+
+/// Find the YouTube video for a Spotify track: YouTube Music by ISRC, then by "artist title",
+/// then regular videos unless a confident exact song was found. When no candidate can be the
+/// same recording, the best scoring one is returned as [`Match::closest`] (and not cached, so
+/// the search runs again next time).
+pub async fn find(yt: &YouTube, store: &Store, ttl: Duration, src: &TrackInfo) -> SourceResult<Match> {
     let key = cache_key(src);
     if let Some(k) = &key {
         if let Ok(Some(hit)) = store.cache_get::<CachedMatch>(CACHE_NS, k).await {
-            return Ok(with_video(src, &hit.video_id));
+            return Ok(Match { track: with_video(src, &hit.video_id), closest: None });
         }
     }
 
@@ -262,30 +331,45 @@ pub async fn find(yt: &YouTube, store: &Store, ttl: Duration, src: &TrackInfo) -
             Err(e) => debug!(error = %e, "ISRC search failed"),
         }
     }
-    let confident = best(src, &cands).is_some_and(|(_, s)| s >= CONFIDENT);
-    if !confident {
-        let q = query_for(src);
+    let q = query_for(src);
+    if !has_exact_confident(src, &cands) {
         cands.extend(yt.search_songs(&q, 10).await?.into_iter().map(Candidate::new));
-        if best(src, &cands).is_none() {
-            // Not on YouTube Music as a song: fall back to regular videos.
-            if let Ok(r) = yt.search_videos(&q, 8).await {
-                cands.extend(r.into_iter().map(|t| {
-                    let channel = t.artists.first().cloned();
-                    Candidate { track: t, channel, from_isrc: false }
-                }));
-            }
+    }
+    if !has_exact_confident(src, &cands) {
+        // Not on YouTube Music as a confident song (or only as Premium): try regular videos too.
+        if let Ok(r) = yt.search_videos(&q, 8).await {
+            cands.extend(r.into_iter().map(|t| {
+                let channel = t.artists.first().cloned();
+                Candidate { track: t, channel, from_isrc: false }
+            }));
         }
     }
-    let Some((winner, sc)) = best(src, &cands) else {
-        return Err(SourceError::NotFound(format!("No YouTube match for \"{}\"", query_for(src))));
+    let Some(choice) = pick(src, &cands) else {
+        return Err(SourceError::NotFound(format!("No YouTube match for \"{q}\"")));
     };
-    let vid = winner.track.youtube_id.clone().ok_or_else(|| SourceError::Other("candidate without id".into()))?;
-    debug!(score = sc, title = %winner.track.title, %vid, "spotify match");
+    let (Pick::Exact(i) | Pick::Closest(i)) = choice;
+    let winner = &cands[i].track;
+    let vid = winner.youtube_id.clone().ok_or_else(|| SourceError::Other("candidate without id".into()))?;
+    let sc = score(src, &cands[i]);
+    if let Pick::Closest(_) = choice {
+        info!(
+            src = %q,
+            src_s = ?src.duration_ms.map(|d| d / 1000),
+            picked = %winner.title,
+            picked_s = ?winner.duration_ms.map(|d| d / 1000),
+            %vid,
+            score = sc,
+            "spotify match: no exact version, playing the closest"
+        );
+        let closest = Closest { title: winner.title.clone(), duration_ms: winner.duration_ms };
+        return Ok(Match { track: with_video(src, &vid), closest: Some(closest) });
+    }
+    debug!(score = sc, title = %winner.title, %vid, "spotify match");
     if let Some(k) = &key {
-        let entry = CachedMatch { video_id: vid.clone(), title: winner.track.title.clone(), duration_ms: winner.track.duration_ms };
+        let entry = CachedMatch { video_id: vid.clone(), title: winner.title.clone(), duration_ms: winner.duration_ms };
         let _ = store.cache_put(CACHE_NS, k, &entry, ttl).await;
     }
-    Ok(with_video(src, &vid))
+    Ok(Match { track: with_video(src, &vid), closest: None })
 }
 
 fn with_video(src: &TrackInfo, vid: &str) -> TrackInfo {
@@ -387,6 +471,62 @@ mod tests {
         assert_eq!(pick(&s, &c).as_deref(), Some("live0000000"));
     }
 
+    /// Spotify "Tropical Storm (Cospe Remix)" (3:40): on YouTube Music the remix is Premium only,
+    /// so the song search only finds another remix (4:38); a regular upload has the right one.
+    fn cospe() -> TrackInfo {
+        src("Tropical Storm (Cospe Remix)", &["Cacti", "Cospe"], 220)
+    }
+
+    fn other_remix() -> Candidate {
+        song("zvHy_DqR63s", "Tropical Storm (Remix)", &["Cacti", "CaWa", "Lucas Cardozo"], 278)
+    }
+
+    #[test]
+    fn duration_rule() {
+        let s = cospe();
+        assert!(!duration_fits(&s, &other_remix().track), "58 s apart is another recording");
+        assert!(duration_fits(&s, &video("a", "x", "y", 221).track));
+        assert!(duration_fits(&s, &video("a", "x", "y", 250).track), "30 s is still the same");
+        let mut unknown = video("a", "x", "y", 0).track;
+        unknown.duration_ms = None;
+        assert!(duration_fits(&s, &unknown));
+    }
+
+    #[test]
+    fn a_remix_of_another_length_is_not_exact() {
+        let s = cospe();
+        let c = [other_remix()];
+        assert!(best(&s, &c).is_some(), "it scores above ACCEPT on its own");
+        assert!(best_exact(&s, &c).is_none());
+        assert_eq!(super::pick(&s, &c), Some(Pick::Closest(0)), "nothing better: the closest plays");
+    }
+
+    #[test]
+    fn the_right_upload_beats_another_remix() {
+        let s = cospe();
+        let c = [
+            other_remix(),
+            video("_yt_nZgv7S8", "Cacti ft. Cospe - Tropical Storm (Cospe Remix)", "Epidemic Pop", 221),
+            video("Klc9hUaYHqQ", "Tropical Storm by Cacti - [2010s Pop Music]", "Alrota Music", 233),
+        ];
+        assert_eq!(super::pick(&s, &c), Some(Pick::Exact(1)));
+    }
+
+    #[test]
+    fn nothing_close_is_not_found() {
+        let s = cospe();
+        let c = [song("zzzzzzzzzzz", "Lonely Storm", &["DJ Tropical"], 190)];
+        assert_eq!(super::pick(&s, &c), None);
+    }
+
+    #[test]
+    fn a_normal_song_stays_exact_and_confident() {
+        let s = src("Blinding Lights", &["The Weeknd"], 200);
+        let c = [song("orig0000000", "Blinding Lights", &["The Weeknd"], 200)];
+        assert_eq!(super::pick(&s, &c), Some(Pick::Exact(0)));
+        assert!(has_exact_confident(&s, &c), "no video search needed");
+    }
+
     #[test]
     fn feat_variations_match() {
         let s = src("Me Porto Bonito (feat. Chencho Corleone)", &["Bad Bunny", "Chencho Corleone"], 178);
@@ -480,17 +620,25 @@ mod tests {
         let store = Store::open(&path).await.unwrap();
         let mut s = src("Never Gonna Give You Up", &["Rick Astley"], 213);
         s.isrc = Some("GBARL9300135".into());
-        let m = find(&yt, &store, Duration::from_secs(60), &s).await.unwrap();
+        let m = find(&yt, &store, Duration::from_secs(60), &s).await.unwrap().track;
         println!("isrc match: {:?}", m.youtube_id);
         assert!(m.youtube_id.is_some());
         // Second lookup comes from the SQLite cache.
-        let again = find(&yt, &store, Duration::from_secs(60), &s).await.unwrap();
+        let again = find(&yt, &store, Duration::from_secs(60), &s).await.unwrap().track;
         assert_eq!(again.youtube_id, m.youtube_id);
 
         let s = src("Tití Me Preguntó", &["Bad Bunny"], 243);
-        let m = find(&yt, &store, Duration::from_secs(60), &s).await.unwrap();
+        let m = find(&yt, &store, Duration::from_secs(60), &s).await.unwrap().track;
         println!("text match: {:?}", m.youtube_id);
         assert!(m.youtube_id.is_some());
+
+        // Premium only on YouTube Music: the regular upload of the same remix, not another remix.
+        let mut s = cospe();
+        s.spotify_id = Some("3oDzv9ICFjL4bwM5fk8OJq".into());
+        let m = find(&yt, &store, Duration::from_secs(60), &s).await.unwrap();
+        println!("cospe match: {:?} closest={:?}", m.track.youtube_id, m.closest);
+        assert!(m.closest.is_none());
+        assert_ne!(m.track.youtube_id.as_deref(), Some("zvHy_DqR63s"));
         store.close().await;
         let _ = std::fs::remove_file(path);
     }

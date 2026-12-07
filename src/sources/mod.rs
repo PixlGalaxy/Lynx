@@ -227,6 +227,8 @@ pub struct Playable {
     /// YouTube Music metadata still being looked up when the stream was ready (`track.music`
     /// is filled in by the player when it arrives).
     pub late_music: Option<LateMusic>,
+    /// A catalog track whose exact recording was not found: the upload playing instead.
+    pub closest: Option<matcher::Closest>,
     pub timings: PrepareTimings,
 }
 
@@ -530,8 +532,13 @@ impl Sources {
 
     /// Spotify / Apple Music -> YouTube match (cached). No-op for tracks that already have a video id.
     pub async fn ensure_youtube(&self, track: &TrackInfo) -> SourceResult<TrackInfo> {
+        self.match_catalog(track).await.map(|m| m.track)
+    }
+
+    /// [`Self::ensure_youtube`], also telling whether only a different recording was found.
+    async fn match_catalog(&self, track: &TrackInfo) -> SourceResult<matcher::Match> {
         if track.youtube_id.is_some() || !track.origin.is_catalog() {
-            return Ok(track.clone());
+            return Ok(matcher::Match { track: track.clone(), closest: None });
         }
         matcher::find(&self.inner.yt, &self.inner.store, self.inner.ttl, track).await
     }
@@ -570,7 +577,7 @@ impl Sources {
     pub async fn prepare(&self, track: &TrackInfo, owner: &ProcOwner) -> SourceResult<Playable> {
         let mut t = PrepareTimings::new(tokio::time::Instant::now());
         let matching = track.youtube_id.is_none() && track.origin.is_catalog();
-        let track = self.ensure_youtube(track).await?;
+        let matcher::Match { track, closest } = self.match_catalog(track).await?;
         t.matched = matching.then(|| t.requested.elapsed());
         let mut meta = needs_music_meta(&track).then(|| {
             let (sources, track) = (self.clone(), track.clone());
@@ -578,6 +585,7 @@ impl Sources {
         });
         let resolving = tokio::time::Instant::now();
         let mut playable = self.prepare_stream(track, &mut meta, &mut t, owner).await?;
+        playable.closest = closest;
         t.resolve = resolving.elapsed().saturating_sub(t.waited);
         if let Some(lookup) = meta {
             match lookup.settle(MUSIC_GRACE).await {
@@ -724,6 +732,7 @@ impl Sources {
             played_youtube_id,
             fallback_reason,
             late_music: None,
+            closest: None,
             timings: PrepareTimings::new(tokio::time::Instant::now()),
         }
     }

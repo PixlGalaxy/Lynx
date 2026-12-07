@@ -106,6 +106,10 @@
         "title": "No se pudo reproducir {track}.",
         "body": "{reason}. Paso a la siguiente canción."
       },
+      "closest_match": {
+        "title": "No encontré la versión exacta de {track}.",
+        "body": "Suena la más parecida: {played}."
+      },
       "too_many_failures": {
         "title": "Se detuvo la música",
         "body": "Varias canciones seguidas no se pudieron reproducir, así que detuve la música en {channel}."

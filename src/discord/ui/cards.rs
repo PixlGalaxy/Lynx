@@ -646,6 +646,14 @@ pub enum Notice<'a> {
         url: &'a str,
         reason: &'a str,
     },
+    /// The exact recording of a Spotify / Apple Music track was not found: `played` plays.
+    ClosestMatch {
+        title: &'a str,
+        url: &'a str,
+        played: &'a str,
+        played_url: &'a str,
+        duration_ms: Option<u64>,
+    },
     TooManyFailures,
     Disconnected,
     Stopped {
@@ -790,6 +798,28 @@ pub fn notice(n: &Notice, voice_channel_id: u64, i18n: &I18n) -> Message {
                 ),
             ),
         ),
+        Notice::ClosestMatch {
+            title,
+            url,
+            played,
+            played_url,
+            duration_ms,
+        } => {
+            let mut played = link(&truncate(played, 80), played_url);
+            if let Some(ms) = duration_ms.filter(|ms| *ms > 0) {
+                played = format!("{played} ({})", format_duration(ms));
+            }
+            (
+                Tone::Warn,
+                titled(
+                    i18n.t(
+                        "bot.notice.closest_match.title",
+                        &[("track", &link(&truncate(title, 80), url))],
+                    ),
+                    i18n.t("bot.notice.closest_match.body", &[("played", &played)]),
+                ),
+            )
+        }
         Notice::TooManyFailures => (
             Tone::Danger,
             titled(
@@ -1904,6 +1934,13 @@ mod tests {
                 title: "T",
                 url: "https://x",
                 reason: "gone",
+            },
+            Notice::ClosestMatch {
+                title: "T",
+                url: "https://x",
+                played: "T (Remix)",
+                played_url: "https://y",
+                duration_ms: Some(278_000),
             },
             Notice::TooManyFailures,
             Notice::Disconnected,

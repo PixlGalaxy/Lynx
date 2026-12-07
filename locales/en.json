@@ -106,6 +106,10 @@
         "title": "Could not play {track}.",
         "body": "{reason}. Skipping to the next song."
       },
+      "closest_match": {
+        "title": "Couldn't find the exact version of {track}.",
+        "body": "Playing the closest match: {played}."
+      },
       "too_many_failures": {
         "title": "Playback stopped",
         "body": "Several songs in a row could not be played, so I stopped the music in {channel}."

@@ -62,6 +62,13 @@ pub enum OwnedNotice {
         url: String,
         reason: String,
     },
+    ClosestMatch {
+        title: String,
+        url: String,
+        played: String,
+        played_url: String,
+        duration_ms: Option<u64>,
+    },
     TooManyFailures,
     Disconnected,
     Stopped {
@@ -116,6 +123,19 @@ impl OwnedNotice {
             },
             Self::QueueFinished => Notice::QueueFinished { ai_enabled },
             Self::TrackFailed { title, url, reason } => Notice::TrackFailed { title, url, reason },
+            Self::ClosestMatch {
+                title,
+                url,
+                played,
+                played_url,
+                duration_ms,
+            } => Notice::ClosestMatch {
+                title,
+                url,
+                played,
+                played_url,
+                duration_ms: *duration_ms,
+            },
             Self::TooManyFailures => Notice::TooManyFailures,
             Self::Disconnected => Notice::Disconnected,
             Self::Stopped { by } => Notice::Stopped { by: *by },

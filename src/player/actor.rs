@@ -1403,6 +1403,15 @@ impl Player {
                         // The per-stage breakdown, for when a start is slow: LOG_LEVEL=info,lynx::player=debug.
                         let id = p.playable.played_youtube_id.as_deref().unwrap_or(&p.playable.page_url);
                         debug!(uid = %p.entry.uid, track = id, "track start timings: {}", timings.summary(begun, now));
+                        if let Some(c) = &p.playable.closest {
+                            self.messenger.notice(OwnedNotice::ClosestMatch {
+                                title: info.title.clone(),
+                                url: info.url.clone(),
+                                played: c.title.clone(),
+                                played_url: p.playable.page_url.clone(),
+                                duration_ms: c.duration_ms,
+                            });
+                        }
                     }
                 }
                 if self.jam.is_some() {
@@ -3505,6 +3514,7 @@ mod tests {
             played_youtube_id: None,
             fallback_reason: None,
             late_music: None,
+            closest: None,
             timings: PrepareTimings::new(Instant::now()),
         }
     }
