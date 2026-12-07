@@ -8,6 +8,7 @@ mod discord;
 mod i18n;
 mod limits;
 mod logs;
+mod names;
 mod notices;
 mod perms;
 mod player;
@@ -81,7 +82,8 @@ async fn main() -> Result<()> {
         // stdout as before, plus the admin panel's live log tee (bounded, never blocks).
         tracing_subscriber::registry()
             .with(filter)
-            .with(tracing_subscriber::fmt::layer())
+            // Server and channel ids in log fields show as names (see `names`).
+            .with(tracing_subscriber::fmt::layer().fmt_fields(names::NamedFields))
             .with(logs::TeeLayer)
             .init();
     }

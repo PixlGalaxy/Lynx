@@ -133,6 +133,13 @@ impl Visit for Fields {
         }
     }
 
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        match crate::names::for_field(field.name(), value) {
+            Some(name) => self.record_debug(field, &name),
+            None => self.record_debug(field, &value),
+        }
+    }
+
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
         if field.name() == "message" {
             let _ = write!(self.message, "{value:?}");

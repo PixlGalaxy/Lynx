@@ -221,6 +221,7 @@ impl EventHandler for Handler {
     }
 
     async fn guild_create(&self, _ctx: Context, guild: Guild, is_new: Option<bool>) {
+        crate::names::remember_guild(&guild);
         let Some(lynx) = self.lynx() else { return };
         let Some(me) = self.me(lynx) else { return };
         let g = guild.id.get();
@@ -244,6 +245,18 @@ impl EventHandler for Handler {
         } else {
             commands::sync_node_guild(lynx, &me, g, joined).await;
         }
+    }
+
+    async fn guild_update(&self, _ctx: Context, _old: Option<Guild>, new: serenity::all::PartialGuild) {
+        crate::names::rename_guild(&new);
+    }
+
+    async fn channel_create(&self, _ctx: Context, channel: GuildChannel) {
+        crate::names::remember_channel(&channel);
+    }
+
+    async fn channel_update(&self, _ctx: Context, _old: Option<GuildChannel>, new: GuildChannel) {
+        crate::names::remember_channel(&new);
     }
 
     async fn guild_delete(&self, _ctx: Context, incomplete: UnavailableGuild, _full: Option<Guild>) {
