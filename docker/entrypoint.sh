@@ -34,7 +34,25 @@ if [ -n "${TRUSTED_PROXIES:-}" ]; then
     echo "real_ip_recursive on;" >> "$REALIP_CONF"
 fi
 
-nginx -c /etc/nginx/nginx.conf -g 'daemon off;' &
+# Access log in the bot's own layout and colours (tracing's default format): dim time, coloured
+# level, dim target, italic field names. nginx.conf includes this file; the escape bytes live here
+# so the config itself holds no control characters.
+LOG_CONF=/tmp/nginx-log.conf
+LOG_FMT='@D$log_time@R @L @Dnginx@R@D:@R $request_method $uri @Istatus@R@D=@R$status @Ibytes@R@D=@R$body_bytes_sent @Itook@R@D=@R${request_time}s'
+ESC=$(printf '\033')
+log_format() { # $1: the level exactly as tracing prints it, colour included
+    printf '%s' "$LOG_FMT" | sed -e "s/@L/$1/" -e "s/@D/${ESC}[2m/g" -e "s/@I/${ESC}[3m/g" -e "s/@R/${ESC}[0m/g"
+}
+{
+    printf "log_format lynx_warn '%s';\n" "$(log_format "${ESC}[33m WARN${ESC}[0m")"
+    printf "log_format lynx_error '%s';\n" "$(log_format "${ESC}[31mERROR${ESC}[0m")"
+    echo 'access_log /dev/stdout lynx_warn if=$log_warn;'
+    echo 'access_log /dev/stdout lynx_error if=$log_error;'
+} > "$LOG_CONF"
+
+# UTC like the bot's own timestamps, whatever TZ the container got (TZ only sets the default of
+# the update schedule's time zone for the bot).
+TZ=UTC nginx -c /etc/nginx/nginx.conf -g 'daemon off;' &
 NGINX_PID=$!
 
 /app/lynx &
