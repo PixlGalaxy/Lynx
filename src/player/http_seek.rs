@@ -404,7 +404,9 @@ impl AsyncRead for SeekableHttpSource {
                 return Poll::Ready(Err(err));
             }
             let at = this.net_at;
-            warn!(error = %err, pos, at, "stream read failed; reopening it where it broke");
+            // Expected now and then (the CDN drops a body read at playback pace); only a second
+            // failure is worth a warning.
+            debug!(error = %err, pos, at, "stream read failed; reopening it where it broke");
             this.retried = true;
             this.ensure_opening(at);
         }
