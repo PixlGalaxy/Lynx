@@ -18,11 +18,13 @@
 mod auth;
 mod error;
 mod limit;
+mod logfiles;
 mod logs;
 mod routes;
 mod snapshot;
 #[cfg(test)]
 mod tests;
+mod tokens;
 
 use std::{net::SocketAddr, panic::AssertUnwindSafe, path::PathBuf, sync::Arc, time::Duration};
 
@@ -52,6 +54,8 @@ pub const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
 /// Sign-in attempts per client address per minute, and for everyone together.
 pub const LOGIN_PER_IP: u32 = 5;
 pub const LOGIN_GLOBAL: u32 = 30;
+/// Wrong API tokens per client address per minute before answering 429.
+pub const BAD_TOKEN_PER_IP: u32 = 20;
 const MAX_SESSIONS: usize = 20;
 /// Hardening of the admin listener.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -147,6 +151,8 @@ pub struct AdminInner {
     cookie_secure: Option<bool>,
     pub ytdlp_job: Arc<std::sync::Mutex<YtdlpJob>>,
     log_streams: Arc<Semaphore>,
+    tokens: tokens::AdminTokens,
+    bad_token_ip: RateLimiter<String>,
 }
 
 /// Router state of the admin listener. Cheap to clone.
@@ -173,6 +179,8 @@ impl AdminState {
             cookie_secure: cfg.cookie_secure,
             ytdlp_job: Default::default(),
             log_streams: Arc::new(Semaphore::new(MAX_LOG_STREAMS)),
+            tokens: Default::default(),
+            bad_token_ip: RateLimiter::new(BAD_TOKEN_PER_IP, Duration::from_secs(60), 10_000),
         })))
     }
 
@@ -201,6 +209,7 @@ impl AdminState {
         self.sessions.sweep();
         self.login_ip.sweep();
         self.login_all.sweep();
+        self.bad_token_ip.sweep();
     }
 }
 
@@ -221,6 +230,9 @@ pub fn router(state: AdminState, web_dir: Option<PathBuf>) -> Router {
         .route("/api/activity", get(routes::activity))
         .route("/api/logs", get(logs::recent))
         .route("/api/logs/stream", get(logs::stream))
+        .route("/api/logs/files", get(logfiles::files))
+        .route("/api/logs/file", get(logfiles::file))
+        .route("/api/logs/file/download", get(logfiles::download))
         .route("/api/notices", get(routes::list_notices).post(routes::create_notice))
         .route(
             "/api/notices/{id}",
@@ -235,6 +247,8 @@ pub fn router(state: AdminState, web_dir: Option<PathBuf>) -> Router {
         .route("/api/actions/ytdlp-update", post(routes::ytdlp_update))
         .route("/api/actions/clear-stream-cache", post(routes::clear_stream_cache))
         .route("/api/actions/clear-lookup-cache", post(routes::clear_lookup_cache))
+        .route("/api/tokens", get(tokens::list).post(tokens::create))
+        .route("/api/tokens/{id}", axum::routing::delete(tokens::revoke))
         .route("/api/{*rest}", any(|| async { not_found() }))
         .route("/api", any(|| async { not_found() }))
         .layer(middleware::from_fn(no_store));

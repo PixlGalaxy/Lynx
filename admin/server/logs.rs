@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
 
-use super::{auth::Admin, error::AdminError, AdminState};
+use super::{auth::Reader, error::AdminError, AdminState};
 use crate::logs;
 
 /// How often a stream re-checks its session.
@@ -27,7 +27,7 @@ pub struct After {
 }
 
 /// `GET /api/logs?after=SEQ`
-pub async fn recent(_: Admin, Query(q): Query<After>) -> Json<Value> {
+pub async fn recent(_: Reader, Query(q): Query<After>) -> Json<Value> {
     let hub = logs::global();
     Json(json!({ "lines": hub.since(q.after), "latest": hub.latest_seq() }))
 }
@@ -42,7 +42,7 @@ fn line_event(line: &logs::LogLine) -> Event {
 
 /// `GET /api/logs/stream?after=SEQ`: the ring after `after`, then new lines as they come.
 pub async fn stream(
-    Admin(token): Admin,
+    reader: Reader,
     State(st): State<AdminState>,
     Query(q): Query<After>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, AdminError> {
@@ -62,13 +62,13 @@ pub async fn stream(
     let stop = st.app().shutdown.clone();
     let check = tokio::time::interval(SESSION_CHECK);
     let live = stream::unfold(
-        (rx, last, st, token, stop, check, slot),
-        |(mut rx, mut last, st, token, stop, mut check, slot)| async move {
+        (rx, last, st, reader, stop, check, slot),
+        |(mut rx, mut last, st, reader, stop, mut check, slot)| async move {
             loop {
                 tokio::select! {
                     _ = stop.cancelled() => return None,
                     _ = check.tick() => {
-                        if !st.session_valid(&token) {
+                        if !st.reader_valid(&reader) {
                             return None;
                         }
                     }
@@ -77,11 +77,11 @@ pub async fn stream(
                         Ok(line) => {
                             last = line.seq;
                             let ev = line_event(&line);
-                            return Some((Ok(ev), (rx, last, st, token, stop, check, slot)));
+                            return Some((Ok(ev), (rx, last, st, reader, stop, check, slot)));
                         }
                         Err(RecvError::Lagged(n)) => {
                             let ev = Event::default().event("lagged").data(n.to_string());
-                            return Some((Ok(ev), (rx, last, st, token, stop, check, slot)));
+                            return Some((Ok(ev), (rx, last, st, reader, stop, check, slot)));
                         }
                         Err(RecvError::Closed) => return None,
                     },

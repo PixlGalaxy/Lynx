@@ -43,8 +43,8 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// SHA-256 of a token, hex: the only form a session token is kept in.
-fn hash_token(token: &str) -> String {
+/// SHA-256 of a token, hex: the only form a session or API token is kept in.
+pub(super) fn hash_token(token: &str) -> String {
     hex(&digest(token))
 }
 
@@ -274,24 +274,65 @@ fn clear_cookie(secure: bool) -> String {
     )
 }
 
-/// A signed-in admin (every route except session, login and logout). Carries the token, so a
-/// long-lived stream can notice when its session ends.
-pub struct Admin(pub String);
+/// A signed-in admin: every route that changes something (and the token list). Read endpoints
+/// take [`Reader`], which also accepts an API token.
+pub struct Admin;
 
 impl FromRequestParts<AdminState> for Admin {
     type Rejection = AdminError;
 
     async fn from_request_parts(parts: &mut Parts, st: &AdminState) -> Result<Self, Self::Rejection> {
         match cookie_token(&parts.headers) {
-            Some(t) if st.sessions.valid(&t) => Ok(Admin(t)),
+            Some(t) if st.sessions.valid(&t) => Ok(Admin),
             _ => Err(AdminError::unauthorized()),
         }
     }
 }
 
+/// Who may read: a signed-in admin, or a read-only API token (`Authorization: Bearer lynx_...`,
+/// see `tokens`). Every read endpoint takes this; anything that changes something takes [`Admin`].
+pub enum Reader {
+    Session(String),
+    Token(i64),
+}
+
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
+    let (scheme, token) = v.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
+}
+
+impl FromRequestParts<AdminState> for Reader {
+    type Rejection = AdminError;
+
+    async fn from_request_parts(parts: &mut Parts, st: &AdminState) -> Result<Self, Self::Rejection> {
+        if let Some(t) = cookie_token(&parts.headers).filter(|t| st.sessions.valid(t)) {
+            return Ok(Reader::Session(t));
+        }
+        let Some(token) = bearer_token(&parts.headers) else {
+            return Err(AdminError::unauthorized());
+        };
+        if let Some(id) = st.tokens.verify(st, token).await? {
+            return Ok(Reader::Token(id));
+        }
+        // Guessing tokens: limited per client address (only failures count).
+        let peer = parts.extensions.get::<ConnectInfo<super::limit::PeerAddr>>().map(|c| c.0 .0);
+        let ip = client_ip(&parts.headers, peer);
+        warn!(%ip, "admin API: unknown or revoked token");
+        if !st.bad_token_ip.allow(ip) {
+            return Err(AdminError::rate_limited());
+        }
+        Err(AdminError::unauthorized())
+    }
+}
+
 impl AdminState {
-    pub fn session_valid(&self, token: &str) -> bool {
-        self.sessions.valid(token)
+    /// Still allowed (a long-lived stream checks this): the session lives or the token exists.
+    pub fn reader_valid(&self, r: &Reader) -> bool {
+        match r {
+            Reader::Session(t) => self.sessions.valid(t),
+            Reader::Token(id) => self.tokens.has_id(*id),
+        }
     }
 }
 

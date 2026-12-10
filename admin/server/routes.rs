@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use tracing::{info, warn};
 
 use super::{
-    auth::Admin,
+    auth::{Admin, Reader},
     error::{AdminError, AdminResult, Body},
     snapshot, AdminState, YtdlpJob,
 };
@@ -56,7 +56,7 @@ fn ytdlp_json(st: &AdminState) -> Value {
 }
 
 /// `GET /api/overview`: the latest status snapshot (bots, services, totals), flags and notices.
-pub async fn overview(_: Admin, State(st): State<AdminState>) -> AdminResult<Json<Value>> {
+pub async fn overview(_: Reader, State(st): State<AdminState>) -> AdminResult<Json<Value>> {
     let latest = st.deps.snapshot.borrow().clone();
     let snap = match latest {
         Some(s) => s,
@@ -83,7 +83,7 @@ pub async fn overview(_: Admin, State(st): State<AdminState>) -> AdminResult<Jso
 }
 
 /// `GET /api/activity`: counters for the last hour and the last 24 hours (lock-free reads).
-pub async fn activity(_: Admin) -> Json<Value> {
+pub async fn activity(_: Reader) -> Json<Value> {
     let mut v = crate::stats::summary();
     v["serverNow"] = json!(now_secs() * 1000);
     Json(v)
@@ -96,7 +96,7 @@ fn notices_json(list: &[Notice]) -> Value {
 }
 
 /// `GET /api/notices`: every stored notice, soonest first.
-pub async fn list_notices(_: Admin, State(st): State<AdminState>) -> Json<Value> {
+pub async fn list_notices(_: Reader, State(st): State<AdminState>) -> Json<Value> {
     Json(notices_json(&st.app().notices.notices()))
 }
 
@@ -282,7 +282,7 @@ fn tweaks_json(st: &AdminState) -> Value {
 }
 
 /// `GET /api/tweaks`
-pub async fn get_tweaks(_: Admin, State(st): State<AdminState>) -> Json<Value> {
+pub async fn get_tweaks(_: Reader, State(st): State<AdminState>) -> Json<Value> {
     Json(tweaks_json(&st))
 }
 
@@ -396,7 +396,7 @@ fn auto_update_json(st: &AdminState) -> Value {
 }
 
 /// `GET /api/auto-update`: settings and status of the automatic update notices.
-pub async fn get_auto_update(_: Admin, State(st): State<AdminState>) -> Json<Value> {
+pub async fn get_auto_update(_: Reader, State(st): State<AdminState>) -> Json<Value> {
     Json(auto_update_json(&st))
 }
 

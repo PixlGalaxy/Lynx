@@ -884,3 +884,128 @@ async fn isolated_listener_serves_on_its_own_runtime() {
     let joined = tokio::task::spawn_blocking(move || handle.join()).await.unwrap();
     assert!(joined.is_ok());
 }
+
+#[tokio::test]
+async fn api_tokens_read_but_never_change() {
+    let h = harness().await;
+    let admin = h.login().await;
+    let bearer = |t: &str| format!("Bearer {t}");
+
+    // Made and listed by a signed-in admin; the token is shown once, its hash never.
+    let r = h.send("POST", "/api/tokens", Some(&admin), Some(json!({ "name": "  claude  " })), &[]).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let token = r.body["token"].as_str().unwrap().to_owned();
+    assert!(token.starts_with("lynx_") && token.len() == 69);
+    assert_eq!(r.body["item"]["name"], "claude");
+    let id = r.body["item"]["id"].as_i64().unwrap();
+    let r = h.send("GET", "/api/tokens", Some(&admin), None, &[]).await;
+    assert_eq!(r.body["tokens"].as_array().unwrap().len(), 1);
+    assert!(!r.body.to_string().contains(&token[5..]), "the token is never listed");
+    assert!(r.body["tokens"][0].get("tokenHash").is_none());
+    for bad in [json!({ "name": "" }), json!({ "name": "x".repeat(51) })] {
+        let r = h.send("POST", "/api/tokens", Some(&admin), Some(bad), &[]).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    }
+
+    // The token reads everything...
+    let auth = bearer(&token);
+    for path in ["/api/overview", "/api/activity", "/api/logs", "/api/notices", "/api/tweaks", "/api/auto-update", "/api/logs/files"] {
+        let r = h.send("GET", path, None, None, &[("authorization", &auth)]).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}: {}", r.body);
+    }
+    // ...and changes nothing, not even other tokens.
+    let r = h
+        .send("POST", "/api/notices", None, Some(json!({ "kind": "info" })), &[("authorization", &auth)])
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = h.send("PUT", "/api/tweaks", None, Some(json!({})), &[("authorization", &auth)]).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = h.send("POST", "/api/tokens", None, Some(json!({ "name": "x" })), &[("authorization", &auth)]).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = h.send("GET", "/api/tokens", None, None, &[("authorization", &auth)]).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "the list needs a session");
+
+    // A wrong token is refused, and guessing is limited per address.
+    let wrong = bearer(&format!("lynx_{}", "0".repeat(64)));
+    let mut statuses = Vec::new();
+    for _ in 0..(super::BAD_TOKEN_PER_IP + 2) {
+        let r = h.send("GET", "/api/overview", None, None, &[("authorization", &wrong), ("x-real-ip", "203.0.113.9")]).await;
+        statuses.push(r.status);
+    }
+    assert_eq!(statuses[0], StatusCode::UNAUTHORIZED);
+    assert_eq!(*statuses.last().unwrap(), StatusCode::TOO_MANY_REQUESTS);
+    // Others are not affected, the real token still works.
+    let r = h.send("GET", "/api/overview", None, None, &[("authorization", &auth)]).await;
+    assert_eq!(r.status, StatusCode::OK);
+
+    // Revoked: refused at once.
+    let r = h.send("DELETE", &format!("/api/tokens/{id}"), Some(&admin), None, &[]).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let r = h.send("GET", "/api/overview", None, None, &[("authorization", &auth)]).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = h.send("DELETE", &format!("/api/tokens/{id}"), Some(&admin), None, &[]).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn saved_log_files_list_page_and_download() {
+    use crate::logfile::{self, Kind};
+    let h = harness().await;
+    let admin = h.login().await;
+    let dir = logfile::dir(&h.state.config.appdata_dir, Kind::System);
+    std::fs::create_dir_all(&dir).unwrap();
+    let lines: Vec<String> = (0..30)
+        .map(|i| {
+            let level = if i % 10 == 0 { "ERROR" } else { "DEBUG" };
+            format!("2026-12-10T10:00:{i:02}Z {level:>5} lynx::t: event {i}")
+        })
+        .collect();
+    std::fs::write(dir.join("lynx-2026-12-10.log"), lines.join("\n") + "\n").unwrap();
+    std::fs::write(dir.join("lynx-2026-12-09.log"), "2026-12-09T10:00:00Z  INFO lynx::t: older\n").unwrap();
+    std::fs::write(dir.join("notes.txt"), "not a log").unwrap();
+
+    let r = h.send("GET", "/api/logs/files?kind=system", Some(&admin), None, &[]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let dates: Vec<&str> = r.body["files"].as_array().unwrap().iter().map(|f| f["date"].as_str().unwrap()).collect();
+    assert_eq!(dates, ["2026-12-10", "2026-12-09"], "newest first, only logs");
+    assert_eq!(r.body["maxBytes"], 1u64 << 30);
+    assert_eq!(r.body["keepDays"], 14);
+    let r = h.send("GET", "/api/logs/files?kind=panel", Some(&admin), None, &[]).await;
+    assert_eq!(r.body["files"], json!([]));
+
+    let r = h.send("GET", "/api/logs/file?date=2026-12-10&limit=5", Some(&admin), None, &[]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["lines"][0]["text"], "event 29");
+    assert_eq!(r.body["lines"][0]["level"], "debug");
+    let next = r.body["next"].as_u64().unwrap();
+    let r = h
+        .send("GET", &format!("/api/logs/file?date=2026-12-10&before={next}&limit=1"), Some(&admin), None, &[])
+        .await;
+    assert_eq!(r.body["lines"][0]["text"], "event 24");
+    let r = h.send("GET", "/api/logs/file?date=2026-12-10&level=error", Some(&admin), None, &[]).await;
+    assert_eq!(r.body["lines"].as_array().unwrap().len(), 3);
+    let r = h.send("GET", "/api/logs/file?date=2026-12-10&q=EVENT%2012", Some(&admin), None, &[]).await;
+    assert_eq!(r.body["lines"].as_array().unwrap().len(), 1);
+
+    // Bad input never reaches the disk.
+    for path in [
+        "/api/logs/file?date=../../etc",
+        "/api/logs/file?date=2026-12-10&kind=..%2F..",
+        "/api/logs/file?date=2026-12-10&level=loud",
+        "/api/logs/file/download?date=2026-1-1",
+    ] {
+        let r = h.send("GET", path, Some(&admin), None, &[]).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{path}");
+    }
+    let r = h.send("GET", "/api/logs/file?date=2026-11-01", Some(&admin), None, &[]).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+
+    let r = h.send("GET", "/api/logs/file/download?date=2026-12-09", Some(&admin), None, &[]).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(
+        r.headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"lynx-system-2026-12-09.log\""
+    );
+    let r = h.send("GET", "/api/logs/file/download?date=2026-12-09", None, None, &[]).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}

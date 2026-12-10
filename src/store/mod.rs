@@ -3,6 +3,7 @@
 //! Snowflakes are stored as INTEGER (i64); every id below 2^63 round-trips losslessly.
 #![allow(dead_code)]
 
+mod admin_tokens;
 mod catalog;
 mod channels;
 mod djs;
@@ -20,6 +21,8 @@ mod settings;
 mod taste;
 
 // Re-exports for callers outside the store (unused until those subsystems land).
+#[allow(unused_imports)]
+pub use admin_tokens::*;
 #[allow(unused_imports)]
 pub use catalog::*;
 #[allow(unused_imports)]
