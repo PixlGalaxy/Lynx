@@ -23,7 +23,7 @@ use super::{
     auth::{Auth, Member},
     error::{ApiError, ApiResult, Body},
     media::rewrite_opt,
-    queue::{play_error, play_request, Added},
+    queue::{play_error, play_request, AddPosition, Added},
     ApiState,
 };
 use crate::{
@@ -383,6 +383,9 @@ pub struct AddBody {
     /// One song of the list (its `url`); absent: the whole list.
     #[serde(default)]
     track_url: Option<String>,
+    /// End of the queue (default) or right after the current song, like `/api/queue/add`.
+    #[serde(default)]
+    position: AddPosition,
 }
 
 /// `POST /api/playlists/{id}/add`: queue the list (or one song of it) like `/api/queue/add` would,
@@ -396,9 +399,11 @@ pub async fn add(
     let channel = st.own_channel(&m, &b.channel_id)?;
     let user = m.user_id();
     let (p, list) = st.saved_playlist(user, &id).await?;
-    st.add_checks(&m, channel, false).await?;
+    let next = b.position == AddPosition::Next;
+    st.add_checks(&m, channel, next).await?;
     let c = st.list_tracks(&list, false, m.guild_id).await?;
-    let req = play_request(&m, channel, "");
+    let mut req = play_request(&m, channel, "");
+    req.next = next;
     let played = match b.track_url.as_deref().map(str::trim) {
         // The whole list: the same path as `/playlist`.
         None => play::play_saved(st.play_ctx(), req, &p, &list, c).await,

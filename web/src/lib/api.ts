@@ -187,11 +187,11 @@ export const api = {
   /** Fetch it again. Limited by the server: once every 5 s; spamming blocks it for 5 minutes (`refresh_blocked`). */
   refreshPlaylist: (id: string) => request<PlaylistTracks>(`/playlists/${encodeURIComponent(id)}/refresh`, 'POST'),
   /** Queue the whole playlist, or one of its songs (`trackUrl`), like the add box would. */
-  addPlaylist: (channelId: string, id: string, trackUrl?: string) =>
+  addPlaylist: (channelId: string, id: string, trackUrl?: string, position: AddPosition = 'end') =>
     request<{ added: number }>(
       `/playlists/${encodeURIComponent(id)}/add`,
       'POST',
-      trackUrl ? { channelId, trackUrl } : { channelId },
+      trackUrl ? { channelId, trackUrl, position } : { channelId, position },
     ),
 
   /** Save a list (a queue entry's `source.url`) to your playlists, like queueing it would. */

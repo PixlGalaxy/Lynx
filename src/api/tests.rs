@@ -1826,6 +1826,20 @@ async fn saved_playlists_routes() {
         .call("POST", "/api/queue/add", Some(&ana), Some(json!({ "channelId": "100", "query": url })))
         .await;
     assert_eq!((s2, code(&v2)), (s, code(&v)), "same answer as the queue's add box");
+    // Add next: the same DJ-mode rule as the add box (a listener may add at the end, not next).
+    let (s, _) = h.call("PUT", "/api/settings", Some(&boss), Some(json!({ "controlMode": "dj" }))).await;
+    assert_eq!(s, StatusCode::OK);
+    let one = |position: &str| json!({ "channelId": "100", "trackUrl": "x", "position": position });
+    let (s, v) = h.call("POST", &add, Some(&ana), Some(one("next"))).await;
+    assert_eq!((s, code(&v)), (StatusCode::FORBIDDEN, "no_permission"), "{v}");
+    let (s, v) = h.call("POST", &add, Some(&ana), Some(one("end"))).await;
+    assert_eq!((s, code(&v)), (StatusCode::CONFLICT, "bots_busy"), "{v}");
+    let (s, v) = h.call("POST", &add, Some(&boss), Some(one("next"))).await;
+    assert_ne!(code(&v), "no_permission", "a manager may add next: {s} {v}");
+    let (s, _) = h.call("POST", &add, Some(&ana), Some(one("middle"))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    h.call("PUT", "/api/settings", Some(&boss), Some(json!({ "controlMode": "everyone" })))
+        .await;
 
     // Pin, remove.
     let (s, _) = h

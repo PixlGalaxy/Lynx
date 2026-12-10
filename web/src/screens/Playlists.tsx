@@ -1,12 +1,12 @@
-import { ArrowLeft, ChevronRight, ListMusic, ListPlus, Pin, Plus, RefreshCw, Timer, X } from 'lucide-react'
+import { ArrowLeft, ChevronRight, ListMusic, ListPlus, ListStart, Pin, Plus, RefreshCw, Timer, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '../components/Toasts'
-import { Artwork, Button, Card, Empty, IconButton, Notice, PageSpinner, Spinner, TileArtwork } from '../components/ui'
+import { Artwork, Button, Card, Empty, IconButton, Notice, PageSpinner, Spinner, TileArtwork, Tip } from '../components/ui'
 import { ApiError, api } from '../lib/api'
 import { cx, fmtAgo, fmtTime } from '../lib/format'
 import { useLynx } from '../lib/lynx'
-import type { Platform, PlaylistTracks, SavedPlaylist, SavedPlaylists } from '../lib/types'
+import type { AddPosition, Platform, PlaylistTracks, SavedPlaylist, SavedPlaylists } from '../lib/types'
 
 const revealCls = 'opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'
 
@@ -233,17 +233,19 @@ function PlaylistDetail({ initial, onBack }: { initial: SavedPlaylist; onBack: (
     }
   }
 
-  const add = async (key: string, trackUrl?: string) => {
-    if (!channelId) return
+  const add = async (key: string, trackUrl?: string, position: AddPosition = 'end') => {
+    if (!channelId || (position === 'next' && !canNext)) return
     setAdding(key)
-    const res = await run(() => api.addPlaylist(channelId, initial.id, trackUrl))
+    const res = await run(() => api.addPlaylist(channelId, initial.id, trackUrl, position))
     setAdding(null)
-    if (res) toast.push('success', t('queue.added', { count: res.added }))
+    if (res) toast.push('success', t(position === 'next' ? 'queue.addedNext' : 'queue.added', { count: res.added }))
   }
 
   const p = data?.playlist ?? initial
   const name = p.name || t('playlists.untitled')
   const canAdd = !!channelId && permissions.canAdd
+  // Like the add box: in DJ mode only DJs and managers may put songs ahead of the others.
+  const canNext = permissions.canControl
   const tracks = data?.tracks ?? []
   const total = tracks.reduce((sum, x) => sum + (x.durationMs ?? 0), 0)
 
@@ -339,14 +341,32 @@ function PlaylistDetail({ initial, onBack }: { initial: SavedPlaylist; onBack: (
                 </div>
                 <span className="font-mono text-[11px] text-muted tabular-nums">{fmtTime(tr.durationMs)}</span>
                 {canAdd && (
-                  <IconButton
-                    label={t('playlists.addSong', { title: tr.title })}
-                    className={revealCls}
-                    disabled={adding !== null}
-                    onClick={() => void add(`t${i}`, tr.url)}
-                  >
-                    {adding === `t${i}` ? <Spinner size={14} /> : <Plus size={16} />}
-                  </IconButton>
+                  <>
+                    <Tip side="left" text={canNext ? t('queue.addNext') : t('queue.addNextDjOnly')}>
+                      <IconButton
+                        label={t('queue.addThisNext', { title: tr.title })}
+                        title={undefined}
+                        tone="next"
+                        className={revealCls}
+                        disabled={adding !== null || !canNext}
+                        onClick={() => void add(`n${i}`, tr.url, 'next')}
+                      >
+                        {adding === `n${i}` ? <Spinner size={14} /> : <ListStart size={16} />}
+                      </IconButton>
+                    </Tip>
+                    <Tip side="left" text={t('queue.addEnd')}>
+                      <IconButton
+                        label={t('playlists.addSong', { title: tr.title })}
+                        title={undefined}
+                        tone="end"
+                        className={revealCls}
+                        disabled={adding !== null}
+                        onClick={() => void add(`t${i}`, tr.url)}
+                      >
+                        {adding === `t${i}` ? <Spinner size={14} /> : <Plus size={16} />}
+                      </IconButton>
+                    </Tip>
+                  </>
                 )}
               </li>
             ))}

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { cx, mediaUrl } from '../lib/format'
 import { InfoPopover } from './InfoPopover'
 
-type Variant = 'primary' | 'secondary' | 'warning' | 'ghost' | 'danger'
+type Variant = 'primary' | 'secondary' | 'warning' | 'ghost' | 'danger' | 'next'
 type Size = 'xs' | 'sm' | 'md'
 
 const VARIANTS: Record<Variant, string> = {
@@ -14,7 +14,18 @@ const VARIANTS: Record<Variant, string> = {
   ghost: 'text-muted hover:bg-surface-2 hover:text-fg focus-visible:outline-accent-500',
   danger:
     'border border-red-500/30 bg-red-500/10 text-red-600 hover:bg-red-500/20 dark:text-red-400 focus-visible:outline-red-500',
+  /** "Play next" next to an Add button: the soft lavender of `ADD_TONES.next`. */
+  next: 'border border-violet-500/25 bg-violet-500/10 text-violet-700 hover:bg-violet-500/20 dark:text-violet-300 focus-visible:outline-violet-500',
 }
+
+/**
+ * Soft (pastel) tints that tell the two add buttons apart wherever both appear: lavender for
+ * "Play next", mint for "Add to the end".
+ */
+const ADD_TONES = {
+  next: 'bg-violet-500/10 text-violet-600 hover:bg-violet-500/20 dark:bg-violet-400/10 dark:text-violet-300 dark:hover:bg-violet-400/20',
+  end: 'bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 dark:bg-emerald-400/10 dark:text-emerald-300 dark:hover:bg-emerald-400/20',
+} as const
 const SIZES: Record<Size, string> = {
   xs: 'h-7 gap-1.5 px-2.5 text-xs',
   sm: 'h-8 gap-1.5 px-3 text-sm',
@@ -56,8 +67,9 @@ export function IconButton({
   className = '',
   children,
   active,
+  tone,
   ...props
-}: ComponentProps<'button'> & { label: string; active?: boolean }) {
+}: ComponentProps<'button'> & { label: string; active?: boolean; tone?: keyof typeof ADD_TONES }) {
   return (
     <button
       type="button"
@@ -66,7 +78,11 @@ export function IconButton({
       aria-pressed={active}
       className={cx(
         'touch-hit inline-flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-accent-500 disabled:pointer-events-none disabled:opacity-40',
-        active ? 'bg-accent-500/10 text-accent-600 dark:text-accent-400' : 'text-muted hover:bg-surface-2 hover:text-fg',
+        active
+          ? 'bg-accent-500/10 text-accent-600 dark:text-accent-400'
+          : tone
+            ? ADD_TONES[tone]
+            : 'text-muted hover:bg-surface-2 hover:text-fg',
         className,
       )}
       {...props}

@@ -115,6 +115,7 @@ export function AddBox() {
         <Tip text={canNext ? t('queue.addNext') : t('queue.addNextDjOnly')}>
           <Button
             type="button"
+            variant="next"
             size="md"
             icon={adding === 'next:form' ? <Spinner size={14} /> : <ListStart size={15} />}
             disabled={!trimmed || !canNext || adding !== null}
@@ -151,6 +152,7 @@ export function AddBox() {
                     <IconButton
                       label={t('queue.addThisNext', { title: r.title })}
                       title={undefined}
+                      tone="next"
                       disabled={adding !== null || !canNext}
                       onClick={() => add(r.url, r.url, 'next')}
                     >
@@ -161,6 +163,7 @@ export function AddBox() {
                     <IconButton
                       label={t('queue.addThis', { title: r.title })}
                       title={undefined}
+                      tone="end"
                       disabled={adding !== null}
                       onClick={() => add(r.url, r.url, 'end')}
                     >

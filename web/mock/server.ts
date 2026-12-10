@@ -1150,10 +1150,13 @@ async function handle(req: IncomingMessage, url: URL, f: Flags, session: string 
         const room = Math.max(0, s.settings.maxQueueLength - s.upcoming.length)
         if (room === 0) throw new HttpError(409, 'queue_full')
         const list: MockList = { name: p.name, imageUrl: p.imageUrl, platform: p.platform, url: p.url, total: all.length }
-        for (const t of picked.slice(0, room)) {
+        const made = picked.slice(0, room).map((t) => {
           const seed = CATALOG.find((c) => c.title === t.title) ?? CATALOG[0]!
-          s.upcoming.push(makeTrack(seed, ME, null, fromList(list, all.indexOf(t) + 1)))
-        }
+          return makeTrack(seed, ME, null, fromList(list, all.indexOf(t) + 1))
+        })
+        // Like the API: "next" goes right after the current song, in list order.
+        if (body.position === 'next') s.upcoming.unshift(...made)
+        else s.upcoming.push(...made)
         if (!s.current) {
           advance()
           s.status = 'playing'
