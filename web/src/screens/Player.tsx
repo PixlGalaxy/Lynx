@@ -259,8 +259,8 @@ function ClosestMatchRow({ track, match }: { track: Track; match: ClosestMatch }
     <div className="flex flex-wrap items-center gap-3 border-t border-line bg-amber-500/5 px-4 py-3 sm:px-5">
       <CircleHelp size={16} className="shrink-0 text-amber-600 dark:text-amber-400" />
       <p className="min-w-0 flex-1 basis-64 text-xs">
-        <span className="font-medium">{t('player.closest.title')}</span>{' '}
-        <span className="text-muted">{t('player.closest.body', { title: match.title })}</span>
+        <span className="block text-sm font-medium">{t('player.closest.title')}</span>
+        <span className="mt-0.5 block text-muted">{t('player.closest.body', { title: match.title })}</span>
         {match.verdict !== null && (
           <span className="mt-0.5 block text-muted">{right ? t('player.closest.thanksRight') : t('player.closest.thanksWrong')}</span>
         )}
