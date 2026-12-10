@@ -210,6 +210,28 @@ pub async fn clear(State(st): State<ApiState>, m: Member, Body(b): Body<ChannelB
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MatchVerdictBody {
+    channel_id: String,
+    /// The playing track the vote is for.
+    uid: String,
+    correct: bool,
+}
+
+/// `POST /api/tracks/match-verdict`: say whether the playing closest match is the right song.
+/// Anyone listening in the channel may vote; the last vote decides for every server.
+pub async fn match_verdict(State(st): State<ApiState>, m: Member, Body(b): Body<MatchVerdictBody>) -> ApiResult<StatusCode> {
+    let channel = st.own_channel(&m, &b.channel_id)?;
+    let uid = parse_uid(&b.uid)?;
+    let a = st.allowed_local(&m, channel, |_| Action::Feedback).await?;
+    match a.player.match_verdict(uid, b.correct, m.user_id()).await {
+        Ok(Some(_)) => Ok(StatusCode::NO_CONTENT),
+        Ok(None) => Err(ApiError::not_found("That song is not playing as a closest match")),
+        Err(_) => Err(ApiError::not_found("The player ended")),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FeedbackBody {
     channel_id: String,
     uid: String,

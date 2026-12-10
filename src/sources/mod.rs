@@ -543,6 +543,11 @@ impl Sources {
         matcher::find(&self.inner.yt, &self.inner.store, self.inner.ttl, track).await
     }
 
+    /// Save a listener's vote on a closest match (see [`matcher::record_verdict`]).
+    pub async fn record_match_verdict(&self, c: &matcher::Closest, correct: bool, user: u64) -> anyhow::Result<()> {
+        matcher::record_verdict(&self.inner.store, self.inner.ttl, c, correct, user).await
+    }
+
     /// Attach the YouTube Music song metadata of a YouTube track (cached, negative results too).
     /// Never fails: on any error the track comes back unchanged.
     pub async fn with_music_meta(&self, mut track: TrackInfo) -> TrackInfo {

@@ -343,6 +343,11 @@ pub struct Match {
 pub struct Closest {
     pub title: String,
     pub duration_ms: Option<u64>,
+    pub video_id: String,
+    /// [`cache_key`] of the source track: listeners can vote on the upload only with one.
+    pub source_key: Option<String>,
+    /// The vote given while it plays (true: the right song).
+    pub verdict: Option<bool>,
 }
 
 fn has_exact_confident(src: &TrackInfo, cands: &[Candidate]) -> bool {
@@ -355,9 +360,18 @@ fn has_exact_confident(src: &TrackInfo, cands: &[Candidate]) -> bool {
 /// the search runs again next time).
 pub async fn find(yt: &YouTube, store: &Store, ttl: Duration, src: &TrackInfo) -> SourceResult<Match> {
     let key = cache_key(src);
+    // Listener votes on earlier closest matches: a wrong upload is never picked again for this
+    // track, a right one plays as the exact match.
+    let verdicts = match &key {
+        Some(k) => store.match_verdicts(k).await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let voted = |vid: &str| verdicts.iter().find(|(v, _)| v == vid).map(|(_, c)| *c);
     if let Some(k) = &key {
         if let Ok(Some(hit)) = store.cache_get::<CachedMatch>(CACHE_NS, k).await {
-            return Ok(Match { track: with_video(src, &hit.video_id), closest: None });
+            if voted(&hit.video_id) != Some(false) {
+                return Ok(Match { track: with_video(src, &hit.video_id), closest: None });
+            }
         }
     }
 
@@ -381,6 +395,7 @@ pub async fn find(yt: &YouTube, store: &Store, ttl: Duration, src: &TrackInfo) -
             }));
         }
     }
+    cands.retain(|c| c.track.youtube_id.as_deref().is_none_or(|v| voted(v) != Some(false)));
     let Some(choice) = pick(src, &cands) else {
         return Err(SourceError::NotFound(format!("No YouTube match for \"{q}\"")));
     };
@@ -388,7 +403,7 @@ pub async fn find(yt: &YouTube, store: &Store, ttl: Duration, src: &TrackInfo) -
     let winner = &cands[i].track;
     let vid = winner.youtube_id.clone().ok_or_else(|| SourceError::Other("candidate without id".into()))?;
     let sc = score(src, &cands[i]);
-    if let Pick::Closest(_) = choice {
+    if let (Pick::Closest(_), false) = (&choice, voted(&vid) == Some(true)) {
         info!(
             src = %q,
             src_s = ?src.duration_ms.map(|d| d / 1000),
@@ -398,7 +413,13 @@ pub async fn find(yt: &YouTube, store: &Store, ttl: Duration, src: &TrackInfo) -
             score = sc,
             "spotify match: no exact version, playing the closest"
         );
-        let closest = Closest { title: winner.title.clone(), duration_ms: winner.duration_ms };
+        let closest = Closest {
+            title: winner.title.clone(),
+            duration_ms: winner.duration_ms,
+            video_id: vid.clone(),
+            source_key: key.clone(),
+            verdict: None,
+        };
         return Ok(Match { track: with_video(src, &vid), closest: Some(closest) });
     }
     debug!(score = sc, title = %winner.title, %vid, "spotify match");
@@ -407,6 +428,25 @@ pub async fn find(yt: &YouTube, store: &Store, ttl: Duration, src: &TrackInfo) -
         let _ = store.cache_put(CACHE_NS, k, &entry, ttl).await;
     }
     Ok(Match { track: with_video(src, &vid), closest: None })
+}
+
+/// A listener's vote on a closest match: right (it becomes the cached exact match, so it plays
+/// without the notice everywhere) or wrong (that upload is left out next time).
+pub async fn record_verdict(store: &Store, ttl: Duration, c: &Closest, correct: bool, user_id: u64) -> anyhow::Result<()> {
+    let Some(key) = &c.source_key else {
+        return Ok(());
+    };
+    store.set_match_verdict(key, &c.video_id, correct, user_id).await?;
+    if correct {
+        let entry = CachedMatch { video_id: c.video_id.clone(), title: c.title.clone(), duration_ms: c.duration_ms };
+        store.cache_put(CACHE_NS, key, &entry, ttl).await?;
+    } else if let Ok(Some(hit)) = store.cache_get::<CachedMatch>(CACHE_NS, key).await {
+        if hit.video_id == c.video_id {
+            store.cache_delete(CACHE_NS, key).await?;
+        }
+    }
+    info!(%key, video = %c.video_id, correct, user = user_id, "closest match vote");
+    Ok(())
 }
 
 fn with_video(src: &TrackInfo, vid: &str) -> TrackInfo {
@@ -516,6 +556,33 @@ mod tests {
 
     fn other_remix() -> Candidate {
         song("zvHy_DqR63s", "Tropical Storm (Remix)", &["Cacti", "CaWa", "Lucas Cardozo"], 278)
+    }
+
+    #[tokio::test]
+    async fn votes_cache_a_right_song_and_drop_a_wrong_one() {
+        let store = Store::open_in_memory().await.unwrap();
+        let c = Closest {
+            title: "Jorge correa - Carmelina".into(),
+            duration_ms: Some(248_000),
+            video_id: "Jay4N7JaxY0".into(),
+            source_key: Some("sp:0jbWzbyfQ6X45AvzgNfOYj".into()),
+            verdict: None,
+        };
+        let ttl = Duration::from_secs(3600);
+        record_verdict(&store, ttl, &c, true, 7).await.unwrap();
+        let hit = store.cache_get::<CachedMatch>(CACHE_NS, "sp:0jbWzbyfQ6X45AvzgNfOYj").await.unwrap();
+        assert_eq!(hit.map(|h| h.video_id).as_deref(), Some("Jay4N7JaxY0"), "right: cached as the exact match");
+        record_verdict(&store, ttl, &c, false, 8).await.unwrap();
+        let hit = store.cache_get::<CachedMatch>(CACHE_NS, "sp:0jbWzbyfQ6X45AvzgNfOYj").await.unwrap();
+        assert!(hit.is_none(), "wrong: no longer cached");
+        assert_eq!(
+            store.match_verdicts("sp:0jbWzbyfQ6X45AvzgNfOYj").await.unwrap(),
+            vec![("Jay4N7JaxY0".to_owned(), false)],
+            "the last vote decides"
+        );
+        // Without a source key there is nothing to vote on.
+        let anon = Closest { source_key: None, ..c };
+        record_verdict(&store, ttl, &anon, true, 9).await.unwrap();
     }
 
     #[test]

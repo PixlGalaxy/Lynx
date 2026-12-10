@@ -25,6 +25,8 @@
       "truncated": "La lista se recortó para no pasar el límite de la cola."
     },
     "button": {
+      "match_ok": "Es la correcta",
+      "match_no": "No es esta",
       "pause": "Pausar",
       "resume": "Reanudar",
       "skip": "Saltar",
@@ -107,8 +109,9 @@
         "body": "{reason}. Paso a la siguiente canción."
       },
       "closest_match": {
-        "title": "No encontré la versión exacta de {track}.",
-        "body": "Suena la más parecida: {played}."
+        "title": "No estoy seguro de que sea {track}.",
+        "body": "No encontré la versión exacta, así que suena la más parecida: {played}.",
+        "ask": "¿Es la canción correcta? Tu respuesta decide qué suena la próxima vez, para todos."
       },
       "too_many_failures": {
         "title": "Se detuvo la música",
@@ -327,6 +330,8 @@
       "loop_track": "**Repetir: canción**. La canción actual se repite hasta que lo cambies.",
       "loop_queue": "**Repetir: cola**. Cuando termine la última canción, la cola empieza de nuevo.",
       "volume": "**Volumen al {volume}%** (antes {previous}%)",
+      "match_ok": "**¡Gracias!** La próxima vez suena como la correcta, sin este aviso.",
+      "match_no": "**¡Gracias!** La próxima vez Lynx busca otra versión.",
       "liked": "**Guardado.** Escucharás más canciones como {track} en tu radio.",
       "disliked": "**Entendido.** {track} no volverá a sonar en tu radio.",
       "feedback_cleared": "**Voto quitado** para {track}."

@@ -25,6 +25,8 @@
       "truncated": "The list was cut to fit the queue limit."
     },
     "button": {
+      "match_ok": "Right song",
+      "match_no": "Wrong song",
       "pause": "Pause",
       "resume": "Resume",
       "skip": "Skip",
@@ -107,8 +109,9 @@
         "body": "{reason}. Skipping to the next song."
       },
       "closest_match": {
-        "title": "Couldn't find the exact version of {track}.",
-        "body": "Playing the closest match: {played}."
+        "title": "Not sure this is {track}.",
+        "body": "Couldn't find the exact version, so this is the closest one: {played}.",
+        "ask": "Is it the right song? Your answer decides what plays next time, for everyone."
       },
       "too_many_failures": {
         "title": "Playback stopped",
@@ -327,6 +330,8 @@
       "loop_track": "**Loop: song**. The current song repeats until you change it.",
       "loop_queue": "**Loop: queue**. When the last song ends, the queue starts again.",
       "volume": "**Volume set to {volume}%** (was {previous}%)",
+      "match_ok": "**Thanks!** Next time it plays as the right song, without this notice.",
+      "match_no": "**Thanks!** Next time Lynx looks for another version instead.",
       "liked": "**Saved.** You will hear more songs like {track} on your radio.",
       "disliked": "**Got it.** {track} will not play on your radio again.",
       "feedback_cleared": "**Vote removed** for {track}."

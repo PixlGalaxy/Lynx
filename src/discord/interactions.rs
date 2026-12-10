@@ -1377,6 +1377,24 @@ async fn np_button(inv: &Inv<'_>, action: NpAction, vc: u64, tag: &str) -> Optio
             ))
         }
         NpAction::Jam => Some(jam_button(inv, player, vc).await),
+        NpAction::MatchOk | NpAction::MatchNo => {
+            // The vote goes to the track the buttons were for, and only while it plays.
+            let Some(e) = tagged.as_ref() else {
+                return Some(inv.err("outdated", &[]));
+            };
+            let (p, _, _) = match inv.check_in(player, Action::Feedback, false).await {
+                Ok(x) => x,
+                Err(m) => return Some(m),
+            };
+            let correct = action == NpAction::MatchOk;
+            match p.match_verdict(e.uid, correct, inv.user_id).await {
+                Ok(Some(_)) => Some(cards::confirm_private(
+                    Tone::Ok,
+                    inv.t(if correct { "bot.reply.match_ok" } else { "bot.reply.match_no" }, &[]),
+                )),
+                _ => Some(inv.err("outdated", &[])),
+            }
+        }
         NpAction::Panel => None,
     }
 }

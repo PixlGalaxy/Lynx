@@ -200,6 +200,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/queue/remove", post(queue::remove))
         .route("/api/queue/clear", post(queue::clear))
         .route("/api/tracks/feedback", post(queue::feedback))
+        .route("/api/tracks/match-verdict", post(queue::match_verdict))
         .route("/api/playlists", get(playlists::list))
         .route("/api/playlists/save", post(playlists::save))
         .route("/api/playlists/{id}", delete(playlists::remove))

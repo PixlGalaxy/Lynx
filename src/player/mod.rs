@@ -141,6 +141,14 @@ pub enum Command {
     Previous {
         reply: Reply<Option<Entry>>,
     },
+    /// A vote on the playing closest match (see `sources::matcher::Closest`): Some(vote) when the
+    /// playing track `uid` is one, None otherwise.
+    MatchVerdict {
+        uid: uuid::Uuid,
+        correct: bool,
+        user: u64,
+        reply: Reply<Option<bool>>,
+    },
     Stop {
         by: u64,
         announce: bool,
@@ -401,6 +409,12 @@ impl PlayerHandle {
 
     pub async fn previous(&self) -> Result<Option<Entry>, PlayerError> {
         self.ask(|reply| Command::Previous { reply }).await
+    }
+
+    /// Vote on the playing closest match `uid` (right song or not). None: it is not playing, or it
+    /// is not a closest match that can be voted on.
+    pub async fn match_verdict(&self, uid: uuid::Uuid, correct: bool, user: u64) -> Result<Option<bool>, PlayerError> {
+        self.ask(|reply| Command::MatchVerdict { uid, correct, user, reply }).await
     }
 
     /// End the session: stop, delete the queue and really disconnect.

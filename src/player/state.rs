@@ -71,6 +71,8 @@ pub struct PlayerSnapshot {
     pub ai: Option<AiSnapshot>,
     /// The jam this channel is in.
     pub jam: Option<std::sync::Arc<super::jam::JamView>>,
+    /// The playing track is the closest match found, not the exact recording.
+    pub closest_match: Option<crate::sources::matcher::Closest>,
 }
 
 impl PlayerSnapshot {
@@ -189,11 +191,24 @@ pub struct ApiPlayerState {
     pub ai: Option<serde_json::Value>,
     pub skip_votes: Option<ApiSkipVotes>,
     pub vote_skip_enabled: bool,
+    /// The current track is the closest match found, not the exact one (listeners vote on it).
+    pub closest_match: Option<ApiClosestMatch>,
     /// `Jam` of the channel (filled in by the API layer, which knows the viewer).
     pub jam: Option<serde_json::Value>,
     /// Who is dragging the progress bar (`api::seek_hold::hold_json`), filled in by the API layer.
     pub seek_hold: Option<serde_json::Value>,
     pub server_now: i64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiClosestMatch {
+    /// The upload's own title (what actually plays).
+    pub title: String,
+    pub duration_ms: Option<u64>,
+    pub can_vote: bool,
+    /// The vote given while it plays: true = the right song.
+    pub verdict: Option<bool>,
 }
 
 /// Data the API layer looks up (names, genres, the viewer's votes) to complete a snapshot.
@@ -275,6 +290,12 @@ impl PlayerSnapshot {
                 .skip_votes
                 .map(|(current, required)| ApiSkipVotes { current, required }),
             vote_skip_enabled: self.vote_skip_enabled,
+            closest_match: self.closest_match.as_ref().map(|c| ApiClosestMatch {
+                title: c.title.clone(),
+                duration_ms: c.duration_ms,
+                can_vote: c.source_key.is_some(),
+                verdict: c.verdict,
+            }),
             jam: None,
             seek_hold: None,
             server_now: now,
@@ -349,6 +370,7 @@ mod tests {
             skip_votes: Some((1, 2)),
             ai: None,
             jam: None,
+            closest_match: None,
         };
         let mut ctx = ApiContext {
             channel_name: "General".into(),
@@ -423,6 +445,7 @@ mod tests {
             skip_votes: None,
             ai: None,
             jam: None,
+            closest_match: None,
         };
         let api = snap.to_api(&ApiContext::default());
         assert!((106_000..106_500).contains(&api.position_ms), "{}", api.position_ms);

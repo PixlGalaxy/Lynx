@@ -653,6 +653,8 @@ pub enum Notice<'a> {
         played: &'a str,
         played_url: &'a str,
         duration_ms: Option<u64>,
+        /// Voice channel and track tag: adds the right / wrong song buttons.
+        vote: Option<(u64, &'a str)>,
     },
     TooManyFailures,
     Disconnected,
@@ -804,21 +806,40 @@ pub fn notice(n: &Notice, voice_channel_id: u64, i18n: &I18n) -> Message {
             played,
             played_url,
             duration_ms,
+            vote,
         } => {
             let mut played = link(&truncate(played, 80), played_url);
             if let Some(ms) = duration_ms.filter(|ms| *ms > 0) {
                 played = format!("{played} ({})", format_duration(ms));
             }
-            (
-                Tone::Warn,
-                titled(
-                    i18n.t(
-                        "bot.notice.closest_match.title",
-                        &[("track", &link(&truncate(title, 80), url))],
-                    ),
-                    i18n.t("bot.notice.closest_match.body", &[("played", &played)]),
+            let mut body = i18n.t("bot.notice.closest_match.body", &[("played", &played)]);
+            if vote.is_some() {
+                body = format!("{body}\n{}", i18n.t("bot.notice.closest_match.ask", &[]));
+            }
+            let mut children = titled(
+                i18n.t(
+                    "bot.notice.closest_match.title",
+                    &[("track", &link(&truncate(title, 80), url))],
                 ),
-            )
+                body,
+            );
+            if let Some((vc, tag)) = vote {
+                children.push(Component::Row(vec![
+                    Button::new(
+                        ButtonStyle::Success,
+                        i18n.t("bot.button.match_ok", &[]),
+                        CustomId::np(NpAction::MatchOk, *vc, tag),
+                    )
+                    .icon(Icon::Select),
+                    Button::new(
+                        ButtonStyle::Danger,
+                        i18n.t("bot.button.match_no", &[]),
+                        CustomId::np(NpAction::MatchNo, *vc, tag),
+                    )
+                    .icon(Icon::Cancel),
+                ]));
+            }
+            (Tone::Warn, children)
         }
         Notice::TooManyFailures => (
             Tone::Danger,
@@ -1941,6 +1962,7 @@ mod tests {
                 played: "T (Remix)",
                 played_url: "https://y",
                 duration_ms: Some(278_000),
+                vote: Some((10, "abc")),
             },
             Notice::TooManyFailures,
             Notice::Disconnected,

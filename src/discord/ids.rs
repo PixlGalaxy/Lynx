@@ -18,6 +18,10 @@ pub enum NpAction {
     Dislike,
     Panel,
     Jam,
+    /// The playing closest match is the right song.
+    MatchOk,
+    /// It is not.
+    MatchNo,
 }
 
 impl NpAction {
@@ -32,6 +36,8 @@ impl NpAction {
             Self::Dislike => "dislike",
             Self::Panel => "panel",
             Self::Jam => "jam",
+            Self::MatchOk => "mok",
+            Self::MatchNo => "mno",
         }
     }
 
@@ -46,6 +52,8 @@ impl NpAction {
             "dislike" => Self::Dislike,
             "panel" => Self::Panel,
             "jam" => Self::Jam,
+            "mok" => Self::MatchOk,
+            "mno" => Self::MatchNo,
             _ => return None,
         })
     }

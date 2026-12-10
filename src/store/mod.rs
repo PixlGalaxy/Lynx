@@ -10,6 +10,7 @@ mod djs;
 mod feedback;
 mod history;
 mod maintenance;
+mod match_verdicts;
 mod meta;
 mod nodes;
 mod notices;

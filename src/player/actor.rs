@@ -104,6 +104,7 @@ pub fn initial_snapshot(req: &StartRequest, bot_user_id: u64) -> PlayerSnapshot 
         vote_skip_enabled: req.settings.vote_skip.enabled,
         skip_votes: None,
         ai: None,
+        closest_match: None,
         jam: None,
     }
 }
@@ -703,6 +704,9 @@ impl Player {
             } => {
                 let outcome = self.skip(user, force, &rule, expected).await;
                 let _ = reply.send(outcome);
+            }
+            Command::MatchVerdict { uid, correct, user, reply } => {
+                let _ = reply.send(self.match_verdict(uid, correct, user));
             }
             Command::Previous { reply } => {
                 if self.queue.index() == 0 {
@@ -1467,6 +1471,10 @@ impl Player {
                                 played: c.title.clone(),
                                 played_url: p.playable.page_url.clone(),
                                 duration_ms: c.duration_ms,
+                                vote: c
+                                    .source_key
+                                    .is_some()
+                                    .then(|| (self.voice_channel_id, crate::discord::ids::track_tag(&p.entry.uid))),
                             });
                         }
                     }
@@ -1808,6 +1816,22 @@ impl Player {
         // or the cleanup would kill the new yt-dlp process and remove its folder.
         self.spawn_prepare_after_cleanup(entry);
         self.publish();
+    }
+
+    /// A listener's vote on the playing closest match: shown at once, saved in the background
+    /// (it decides for every server, see `matcher::record_verdict`).
+    fn match_verdict(&mut self, uid: Uuid, correct: bool, user: u64) -> Option<bool> {
+        let p = self.playing.as_mut().filter(|p| p.entry.uid == uid)?;
+        let c = p.playable.closest.as_mut().filter(|c| c.source_key.is_some())?;
+        c.verdict = Some(correct);
+        let (sources, c) = (self.deps.sources.clone(), c.clone());
+        tokio::spawn(async move {
+            if let Err(e) = sources.record_match_verdict(&c, correct, user).await {
+                warn!(error = %e, "could not save a closest match vote");
+            }
+        });
+        self.publish();
+        Some(correct)
     }
 
     /// The playing track stopped well before the end of its audio (once per track: a second early
@@ -2676,6 +2700,11 @@ impl Player {
             }),
             ai: self.radio.as_ref().map(Radio::snapshot),
             jam: self.jam.as_ref().map(|j| j.view.clone()),
+            closest_match: self
+                .playing
+                .as_ref()
+                .filter(|p| current.as_ref().is_some_and(|c| c.uid == p.entry.uid))
+                .and_then(|p| p.playable.closest.clone()),
         }
     }
 
