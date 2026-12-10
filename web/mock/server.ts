@@ -815,7 +815,7 @@ async function handle(req: IncomingMessage, url: URL, f: Flags, session: string 
       if (myJam === j.id) throw new HttpError(409, 'jam_already_in')
       if (myJam) throw new HttpError(409, 'jam_other')
       if (j.settings.closed) throw new HttpError(403, 'jam_closed')
-      if (!snapshot(f)) throw new HttpError(503, 'bot_unavailable')
+      if (!snapshot(f)) throw new HttpError(409, 'bots_busy')
       await delay(400)
       j.members = j.members.filter((m) => !m.you).concat(meMember(false))
       myJam = j.id

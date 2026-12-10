@@ -464,7 +464,10 @@ impl RadioApiError {
             Self::NoPermission => "no_permission",
             Self::HistoryDisabled => "history_disabled",
             Self::NotInChannel => "not_in_channel",
-            Self::BotUnavailable(_) => "bot_unavailable",
+            Self::BotUnavailable(BotUnavailable::CannotJoin) => "cannot_join",
+            Self::BotUnavailable(BotUnavailable::Busy { .. }) => "bots_busy",
+            Self::BotUnavailable(BotUnavailable::ShuttingDown) => "restarting",
+            Self::BotUnavailable(BotUnavailable::JoinFailed) => "join_failed",
             Self::ChannelNotAllowed { .. } => "channel_not_allowed",
             Self::NotFound => "not_found",
             Self::QueueFull { .. } => "queue_full",
@@ -475,10 +478,15 @@ impl RadioApiError {
 
     pub fn http_status(&self) -> u16 {
         match self {
-            Self::NoPermission | Self::HistoryDisabled | Self::NotInChannel | Self::ChannelNotAllowed { .. } => 403,
+            Self::NoPermission
+            | Self::HistoryDisabled
+            | Self::NotInChannel
+            | Self::ChannelNotAllowed { .. }
+            | Self::BotUnavailable(BotUnavailable::CannotJoin) => 403,
             Self::NotFound => 404,
-            Self::QueueFull { .. } | Self::BotUnavailable(_) | Self::InJam => 409,
-            Self::Unavailable => 503,
+            Self::QueueFull { .. } | Self::BotUnavailable(BotUnavailable::Busy { .. }) | Self::InJam => 409,
+            Self::Unavailable
+            | Self::BotUnavailable(BotUnavailable::ShuttingDown | BotUnavailable::JoinFailed) => 503,
         }
     }
 }

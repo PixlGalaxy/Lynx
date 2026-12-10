@@ -51,11 +51,10 @@ pub fn play_error(e: PlayError) -> ApiError {
         }
         PlayError::Source(e) => ApiError::new(StatusCode::BAD_GATEWAY, "no_results", e.to_string()),
         PlayError::Timeout => ApiError::new(StatusCode::GATEWAY_TIMEOUT, "no_results", "Resolving took too long"),
-        PlayError::CannotJoin { .. } => ApiError::bot_unavailable("Lynx can't connect or speak in this channel"),
-        PlayError::Busy { invite, .. } => ApiError::bot_unavailable("Every Lynx bot is busy in another channel")
-            .with_invite(invite.map(|(_, url)| url)),
-        PlayError::ShuttingDown => ApiError::bot_unavailable("Lynx is restarting, try again in a moment"),
-        PlayError::JoinFailed => ApiError::bot_unavailable("Could not join the voice channel"),
+        PlayError::CannotJoin { .. } => ApiError::cannot_join(),
+        PlayError::Busy { invite, .. } => ApiError::bots_busy().with_invite(invite.map(|(_, url)| url)),
+        PlayError::ShuttingDown => ApiError::restarting(),
+        PlayError::JoinFailed => ApiError::join_failed(),
         PlayError::Denied(d) => ApiError::deny(d),
         PlayError::VoiceNotAllowed { .. } => ApiError::channel_not_allowed(),
         PlayError::QueueFull { max } => ApiError::new(
@@ -64,7 +63,7 @@ pub fn play_error(e: PlayError) -> ApiError {
             format!("The queue is full ({max} tracks)"),
         ),
         PlayError::Gone => ApiError::not_found("The player ended"),
-        PlayError::SettingsUnavailable => ApiError::bot_unavailable("Could not read the server settings, try again"),
+        PlayError::SettingsUnavailable => ApiError::unavailable("Could not read the server settings, try again"),
         PlayError::JamHostOnly { .. } => ApiError::jam_host_only(),
     }
 }

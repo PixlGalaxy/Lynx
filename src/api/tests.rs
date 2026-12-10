@@ -1638,7 +1638,7 @@ async fn jam_join_needs_a_free_bot_and_members_can_leave() {
             Some(json!({ "channelId": "101", "jamId": id })),
         )
         .await;
-    assert_eq!((s, code(&v)), (StatusCode::SERVICE_UNAVAILABLE, "bot_unavailable"), "{v}");
+    assert_eq!((s, code(&v)), (StatusCode::CONFLICT, "bots_busy"), "{v}");
     assert!(v["error"].get("invite").is_none());
 
     // With a player there, join and leave.
@@ -1773,7 +1773,7 @@ async fn saved_playlists_routes() {
         .await;
     // Allowed: the next check is a free bot (none is connected in tests), like /api/queue/add.
     let (s, v) = h.call("POST", &add, Some(&ana), Some(json!({ "channelId": "100" }))).await;
-    assert_eq!((s, code(&v)), (StatusCode::SERVICE_UNAVAILABLE, "bot_unavailable"));
+    assert_eq!((s, code(&v)), (StatusCode::CONFLICT, "bots_busy"));
     let (s2, v2) = h
         .call("POST", "/api/queue/add", Some(&ana), Some(json!({ "channelId": "100", "query": url })))
         .await;

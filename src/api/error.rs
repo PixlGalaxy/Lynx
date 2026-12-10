@@ -107,6 +107,33 @@ impl ApiError {
         )
     }
 
+    /// A free bot lacks View Channel / Connect / Speak in the channel: a permission problem of the
+    /// server, not a failure (so not a 5xx).
+    pub fn cannot_join() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "cannot_join",
+            "Lynx needs the View Channel, Connect and Speak permissions in this channel",
+        )
+    }
+
+    /// Every Lynx bot in the server already plays in another channel.
+    pub fn bots_busy() -> Self {
+        Self::new(StatusCode::CONFLICT, "bots_busy", "Every Lynx bot is busy in another channel")
+    }
+
+    pub fn restarting() -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "restarting",
+            "Lynx is restarting, try again in a moment",
+        )
+    }
+
+    pub fn join_failed() -> Self {
+        Self::new(StatusCode::SERVICE_UNAVAILABLE, "join_failed", "Could not join the voice channel")
+    }
+
     pub fn bot_unavailable(message: impl Into<String>) -> Self {
         Self::new(StatusCode::SERVICE_UNAVAILABLE, "bot_unavailable", message)
     }
