@@ -1039,12 +1039,32 @@ impl Player {
 
     /// Prepare `entry` to play now (its result arrives as `Command::Prepared`).
     fn spawn_prepare(&self, entry: &Entry) {
+        self.spawn_prepare_inner(entry, false);
+    }
+
+    /// [`Self::spawn_prepare`] once the track's old processes and folder are gone (a retry of the
+    /// same entry, see [`Self::reresolve`]).
+    fn spawn_prepare_after_cleanup(&self, entry: &Entry) {
+        self.spawn_prepare_inner(entry, true);
+    }
+
+    fn spawn_prepare_inner(&self, entry: &Entry, cleanup_first: bool) {
         let sources = self.deps.sources.clone();
         let owner = self.owner(Some(entry.uid));
         let tx = self.tx.clone();
         let info = entry.info.clone();
         let uid = entry.uid;
+        let (g, c) = (self.guild_id, self.voice_channel_id);
+        let procs = self.deps.procs.clone();
+        if cleanup_first {
+            let dirs = sources.stream_dirs();
+            self.manager.heads().forget_dir(&dirs.track_path(g, c, uid));
+        }
         tokio::spawn(async move {
+            if cleanup_first {
+                procs.kill_track(g, c, uid).await;
+                sources.stream_dirs().remove_track(g, c, uid).await;
+            }
             let result = match tokio::time::timeout(PREPARE_TIMEOUT, sources.prepare(&info, &owner)).await {
                 Ok(r) => r,
                 Err(_) => Err(SourceError::Timeout),
@@ -1296,11 +1316,7 @@ impl Player {
 
     /// Stop the songbird track (if any), count the play and free its resources.
     fn end_track(&mut self) {
-        self.loading = None;
-        self.prefetch.stopped();
-        self.playable_deadline = None;
-        let Some(p) = self.playing.take() else { return };
-        let _ = p.handle.stop();
+        let Some(p) = self.stop_input() else { return };
         self.record_play(&p);
         let next_is_same = self.queue.current().is_some_and(|e| e.uid == p.entry.uid)
             && self.queue.loop_mode == crate::store::LoopMode::Track;
@@ -1503,6 +1519,16 @@ impl Player {
 
     /// Kill the processes and remove the temp dir (with its prefetched head) of one track, in the
     /// background.
+    /// Stop the playing input (if any) and hand it back, without the per-track cleanup.
+    fn stop_input(&mut self) -> Option<Playing> {
+        self.loading = None;
+        self.prefetch.stopped();
+        self.playable_deadline = None;
+        let p = self.playing.take()?;
+        let _ = p.handle.stop();
+        Some(p)
+    }
+
     fn cleanup_track(&self, uid: Uuid) {
         let procs = self.deps.procs.clone();
         let dirs = self.deps.sources.stream_dirs().clone();
@@ -1715,13 +1741,17 @@ impl Player {
     fn reresolve(&mut self, entry: &Entry, target: Option<u64>) {
         self.stream_retry = Some(entry.uid);
         self.deps.sources.invalidate_stream(&entry.info);
-        self.end_track();
+        if let Some(p) = self.stop_input() {
+            self.record_play(&p);
+        }
         self.loading = Some(entry.uid);
         // Without a new target, a position still kept for it (restored checkpoint) stays.
         if let Some(t) = target {
             self.resume_at = Some(PendingResume::at(entry.uid, t));
         }
-        self.spawn_prepare(entry);
+        // The new attempt runs under the same track owner and folder: clean the old ones up first,
+        // or the cleanup would kill the new yt-dlp process and remove its folder.
+        self.spawn_prepare_after_cleanup(entry);
         self.publish();
     }
 
