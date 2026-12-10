@@ -211,6 +211,7 @@
     "loading": "Cargando canciones",
     "noSongs": "Esta playlist no tiene canciones.",
     "addAll": "Agregar todo a la cola",
+    "addAllNamed": "Agregar toda {{name}} a la cola",
     "addSong": "Agregar {{title}}",
     "refresh": "Actualizar datos de la playlist",
     "refreshed": "Playlist actualizada.",

@@ -51,11 +51,16 @@ function PlaylistRow({
   onOpen,
   onPin,
   onRemove,
+  onAdd,
+  adding,
 }: {
   p: SavedPlaylist
   onOpen: () => void
   onPin: () => void
   onRemove: () => void
+  /** Queue the whole list (absent when the viewer can't add songs here). */
+  onAdd?: () => void
+  adding?: boolean
 }) {
   const { t } = useTranslation()
   const name = p.name || t('playlists.untitled')
@@ -76,6 +81,13 @@ function PlaylistRow({
         </div>
         <ChevronRight size={16} className="shrink-0 text-muted" />
       </button>
+      {onAdd && (
+        <Tip side="left" text={t('playlists.addAll')}>
+          <IconButton label={t('playlists.addAllNamed', { name })} title={undefined} tone="end" disabled={adding} onClick={onAdd}>
+            {adding ? <Spinner size={14} /> : <ListPlus size={16} />}
+          </IconButton>
+        </Tip>
+      )}
       <IconButton
         label={p.pinned ? t('playlists.unpin', { name }) : t('playlists.pin', { name })}
         active={p.pinned}
@@ -93,9 +105,11 @@ function PlaylistRow({
 
 function PlaylistList({ onOpen }: { onOpen: (p: SavedPlaylist) => void }) {
   const { t } = useTranslation()
-  const { run, errorText } = useLynx()
+  const { run, errorText, channelId, permissions } = useLynx()
+  const toast = useToast()
   const [data, setData] = useState<SavedPlaylists | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [adding, setAdding] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -141,6 +155,19 @@ function PlaylistList({ onOpen }: { onOpen: (p: SavedPlaylist) => void }) {
     if (ok === null || data.full) void load()
   }
 
+  // The whole list, like "Add all to queue" inside it (the list then moves to the top).
+  const canAdd = !!channelId && permissions.canAdd
+  const addAll = async (p: SavedPlaylist) => {
+    if (!channelId) return
+    setAdding(p.id)
+    const res = await run(() => api.addPlaylist(channelId, p.id))
+    setAdding(null)
+    if (res) {
+      toast.push('success', t('queue.added', { count: res.added }))
+      void load()
+    }
+  }
+
   const count = data.playlists.length
   return (
     <div className="space-y-5">
@@ -167,7 +194,15 @@ function PlaylistList({ onOpen }: { onOpen: (p: SavedPlaylist) => void }) {
         ) : (
           <ul className="-mt-px">
             {data.playlists.map((p) => (
-              <PlaylistRow key={p.id} p={p} onOpen={() => onOpen(p)} onPin={() => void pin(p)} onRemove={() => void remove(p)} />
+              <PlaylistRow
+                key={p.id}
+                p={p}
+                onOpen={() => onOpen(p)}
+                onPin={() => void pin(p)}
+                onRemove={() => void remove(p)}
+                onAdd={canAdd ? () => void addAll(p) : undefined}
+                adding={adding === p.id}
+              />
             ))}
           </ul>
         )}

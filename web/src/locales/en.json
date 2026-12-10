@@ -211,6 +211,7 @@
     "loading": "Loading songs",
     "noSongs": "This playlist has no songs.",
     "addAll": "Add all to queue",
+    "addAllNamed": "Add all of {{name}} to the queue",
     "addSong": "Add {{title}}",
     "refresh": "Refresh data from playlist",
     "refreshed": "Playlist updated.",
