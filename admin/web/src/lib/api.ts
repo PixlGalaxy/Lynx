@@ -2,13 +2,17 @@
 // Every mutating request carries `X-Lynx-Admin: 1`, which the server requires (CSRF guard).
 import type {
   Activity,
+  ApiToken,
   AutoUpdate,
   AutoUpdateSettings,
   HealthReport,
+  LogFiles,
+  LogKind,
   LogLine,
   Notice,
   NoticeInput,
   Overview,
+  SavedLogPage,
   Tweaks,
   TweaksInput,
 } from './types'
@@ -84,6 +88,23 @@ export const adminApi = {
   ytdlpUpdate: () => request<Tweaks>('/actions/ytdlp-update', 'POST'),
   clearStreamCache: () => request<{ removed: number }>('/actions/clear-stream-cache', 'POST'),
   clearLookupCache: () => request<{ removed: number }>('/actions/clear-lookup-cache', 'POST'),
+  logFiles: (kind: LogKind) => request<LogFiles>(`/logs/files?kind=${kind}`),
+  /** Lines of one day, newest first; `before` is the `next` of the previous page. */
+  logFile: (p: { kind: LogKind; date: string; before?: number | null; level?: string; q?: string; limit?: number }) => {
+    const qs = new URLSearchParams({ kind: p.kind, date: p.date, limit: String(p.limit ?? 200) })
+    if (p.before != null) qs.set('before', String(p.before))
+    if (p.level) qs.set('level', p.level)
+    if (p.q) qs.set('q', p.q)
+    return request<SavedLogPage>(`/logs/file?${qs}`)
+  },
+  tokens: () => request<{ tokens: ApiToken[]; max: number }>('/tokens'),
+  createToken: (name: string) => request<{ token: string; item: ApiToken }>('/tokens', 'POST', { name }),
+  revokeToken: (id: number) => request<null>(`/tokens/${id}`, 'DELETE'),
+}
+
+/** Link that downloads one saved day (the session cookie goes along). */
+export function logDownloadUrl(kind: LogKind, date: string): string {
+  return `/api/logs/file/download?${new URLSearchParams({ kind, date })}`
 }
 
 export type { HealthReport }

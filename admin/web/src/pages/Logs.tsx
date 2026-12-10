@@ -1,15 +1,18 @@
-import { Download, Pause, Play, Search, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Download, Pause, Play, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Banner, Button, inputCls, Pill } from '../components/ui'
-import { adminApi, streamLogs } from '../lib/api'
+import { Banner, Button, inputCls, Pill, Spinner } from '../components/ui'
+import { adminApi, logDownloadUrl, streamLogs } from '../lib/api'
 import { useErrorText } from '../lib/errors'
 import { filterLines, type LogFilter } from '../lib/logs'
-import type { LogLevel, LogLine } from '../lib/types'
+import { formatBytes } from '../lib/time'
+import type { LogFiles, LogKind, LogLevel, LogLine, SavedLogLine } from '../lib/types'
 
 /** Lines kept in the browser (the server keeps its own ring). */
 const KEEP = 5000
 const LEVELS: LogLevel[] = ['error', 'warn', 'info', 'debug', 'trace']
+/** A compact select that sizes to its content (`inputCls` fills the row). */
+const selectCls = inputCls.replace('h-9 w-full', 'h-8 w-auto')
 
 const LEVEL_CLS: Record<LogLevel, string> = {
   error: 'text-red-600 dark:text-red-400',
@@ -25,7 +28,7 @@ function stamp(ms: number) {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`
 }
 
-export function LogsPage() {
+function LiveLogs() {
   const { t } = useTranslation()
   const errorText = useErrorText()
   const [lines, setLines] = useState<LogLine[]>([])
@@ -103,7 +106,7 @@ export function LogsPage() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-7rem)] min-h-[28rem] flex-col gap-3">
+    <div className="flex h-[calc(100vh-10rem)] min-h-[28rem] flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-sm text-muted">{t('logs.intro', { count: 2000 })}</p>
         <Pill tone={online ? 'ok' : 'degraded'}>{online ? t('logs.live') : t('logs.offline')}</Pill>
@@ -123,7 +126,7 @@ export function LogsPage() {
           ))}
         </div>
         <select
-          className={`${inputCls} h-8 w-auto max-w-56`}
+          className={`${selectCls} max-w-56`}
           value={filter.target}
           onChange={(e) => setFilter((f) => ({ ...f, target: e.target.value }))}
           aria-label={t('logs.allTargets')}
@@ -184,6 +187,218 @@ export function LogsPage() {
         <span>{t('logs.shown', { shown: shown.length, total: lines.length })}</span>
         {paused && <span>{t('logs.paused')}</span>}
       </div>
+    </div>
+  )
+}
+
+/** Lines per request of a saved day. */
+const PAGE = 200
+const SAVED_LEVELS: Array<LogLevel | ''> = ['', 'error', 'warn', 'info', 'debug']
+
+/** `2026-12-10T17:29:52.162338-05:00` -> `17:29:52.162`. */
+function clock(time: string) {
+  const m = /T(\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?)/.exec(time)
+  return m ? m[1] : time
+}
+
+/** Saved days of `system` or `panel`, read from the server a page at a time (newest first). */
+function SavedLogs() {
+  const { t } = useTranslation()
+  const errorText = useErrorText()
+  const [kind, setKind] = useState<LogKind>('system')
+  const [files, setFiles] = useState<LogFiles | null>(null)
+  const [date, setDate] = useState('')
+  const [level, setLevel] = useState<LogLevel | ''>('')
+  const [input, setInput] = useState('')
+  const [q, setQ] = useState('')
+  const [lines, setLines] = useState<SavedLogLine[] | null>(null)
+  const [next, setNext] = useState<number | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [reload, setReload] = useState(0)
+  // Answers for an older choice (folder, day, filters) are dropped.
+  const generation = useRef(0)
+
+  useEffect(() => {
+    const id = setTimeout(() => setQ(input.trim()), 400)
+    return () => clearTimeout(id)
+  }, [input])
+
+  useEffect(() => {
+    let alive = true
+    setFiles(null)
+    adminApi.logFiles(kind).then(
+      (f) => {
+        if (!alive) return
+        setFiles(f)
+        setDate((d) => (f.files.some((x) => x.date === d) ? d : (f.files[0]?.date ?? '')))
+      },
+      (e) => alive && setError(errorText(e)),
+    )
+    return () => {
+      alive = false
+    }
+  }, [kind, reload, errorText])
+
+  const load = useCallback(
+    async (before: number | null) => {
+      if (!date) return
+      const gen = before == null ? ++generation.current : generation.current
+      setLoading(true)
+      setError(null)
+      try {
+        const page = await adminApi.logFile({ kind, date, before, level: level || undefined, q: q || undefined, limit: PAGE })
+        if (gen !== generation.current) return
+        setLines((old) => (before == null ? page.lines : [...(old ?? []), ...page.lines]))
+        setNext(page.next)
+      } catch (e) {
+        if (gen === generation.current) setError(errorText(e))
+      } finally {
+        if (gen === generation.current) setLoading(false)
+      }
+    },
+    [kind, date, level, q, errorText],
+  )
+
+  useEffect(() => {
+    setLines(null)
+    setNext(null)
+    if (date) void load(null)
+  }, [load, date, reload])
+
+  const current = files?.files.find((f) => f.date === date)
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted">{t('logs.saved.intro')}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex rounded-lg border border-line bg-surface p-0.5" role="tablist" aria-label={t('logs.saved.folder')}>
+          {(['system', 'panel'] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={kind === k}
+              title={t(`logs.saved.${k}Hint`)}
+              onClick={() => setKind(k)}
+              className={`h-7 rounded-md px-3 text-xs font-medium transition-colors ${kind === k ? 'bg-accent-600 text-white' : 'text-muted hover:text-fg'}`}
+            >
+              {t(`logs.saved.${k}`)}
+            </button>
+          ))}
+        </div>
+        <select
+          className={selectCls}
+          value={date}
+          onChange={(e) => setDate(e.target.value)}
+          aria-label={t('logs.saved.day')}
+          disabled={!files || files.files.length === 0}
+        >
+          {(files?.files ?? []).map((f) => (
+            <option key={f.date} value={f.date}>
+              {f.date} ({formatBytes(f.size)})
+            </option>
+          ))}
+        </select>
+        <select
+          className={selectCls}
+          value={level}
+          onChange={(e) => setLevel(e.target.value as LogLevel | '')}
+          aria-label={t('logs.saved.level')}
+        >
+          {SAVED_LEVELS.map((l) => (
+            <option key={l || 'all'} value={l}>
+              {l ? t('logs.saved.atLeast', { level: t(`logs.levels.${l}`) }) : t('logs.saved.allLevels')}
+            </option>
+          ))}
+        </select>
+        <label className="relative min-w-40 flex-1">
+          <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" />
+          <input
+            className={`${inputCls} h-8 pl-8`}
+            placeholder={t('logs.filterText')}
+            value={input}
+            maxLength={200}
+            onChange={(e) => setInput(e.target.value)}
+          />
+        </label>
+        <Button variant="ghost" icon={<RefreshCw size={14} />} onClick={() => setReload((n) => n + 1)}>
+          {t('logs.saved.refresh')}
+        </Button>
+        {current && (
+          <a
+            href={logDownloadUrl(kind, date)}
+            className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-sm font-medium shadow-xs hover:bg-surface-2"
+          >
+            <Download size={14} />
+            {t('logs.download')}
+          </a>
+        )}
+      </div>
+      {files && (
+        <p className="text-xs text-muted">
+          {t('logs.saved.usage', {
+            days: files.files.length,
+            used: formatBytes(files.totalBytes),
+            max: formatBytes(files.maxBytes),
+            keep: files.keepDays,
+          })}
+        </p>
+      )}
+      {error && <Banner tone="error">{error}</Banner>}
+      <div className="rounded-2xl border border-line bg-surface p-3 font-mono text-xs leading-5">
+        {!files || (date && lines === null) ? (
+          <div className="flex justify-center py-6">
+            <Spinner />
+          </div>
+        ) : files.files.length === 0 ? (
+          <p className="text-muted">{t('logs.saved.noFiles')}</p>
+        ) : lines && lines.length === 0 && next == null ? (
+          <p className="text-muted">{t('logs.empty')}</p>
+        ) : (
+          <>
+            {(lines ?? []).map((l) => (
+              <div key={l.offset} className="break-words whitespace-pre-wrap hover:bg-surface-2">
+                <span className="text-muted">{clock(l.time)}</span>{' '}
+                {l.level && <span className={`inline-block w-11 font-semibold uppercase ${LEVEL_CLS[l.level]}`}>{l.level}</span>}{' '}
+                <span className="text-muted">{l.target}</span> <span>{l.text}</span>
+              </div>
+            ))}
+            {next != null && (
+              <div className="flex justify-center pt-2 font-sans">
+                <Button loading={loading} onClick={() => void load(next)}>
+                  {t('logs.saved.older')}
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Live view (the in-memory ring) and the days saved on disk. */
+export function LogsPage() {
+  const { t } = useTranslation()
+  const [tab, setTab] = useState<'live' | 'saved'>('live')
+  return (
+    <div className="space-y-3">
+      <div className="inline-flex rounded-lg border border-line bg-surface p-0.5" role="tablist">
+        {(['live', 'saved'] as const).map((x) => (
+          <button
+            key={x}
+            type="button"
+            role="tab"
+            aria-selected={tab === x}
+            onClick={() => setTab(x)}
+            className={`h-7 rounded-md px-3 text-xs font-medium transition-colors ${tab === x ? 'bg-accent-600 text-white' : 'text-muted hover:text-fg'}`}
+          >
+            {t(`logs.tabs.${x}`)}
+          </button>
+        ))}
+      </div>
+      {tab === 'live' ? <LiveLogs /> : <SavedLogs />}
     </div>
   )
 }

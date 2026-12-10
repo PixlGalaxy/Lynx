@@ -6,14 +6,16 @@
     "lightTheme": "Tema claro",
     "darkTheme": "Tema oscuro",
     "loading": "Cargando...",
-    "menu": "Menú"
+    "menu": "Menú",
+    "system": "Sistema"
   },
   "tabs": {
     "overview": "Resumen",
     "notices": "Avisos",
     "tweaks": "Ajustes",
     "activity": "Actividad",
-    "logs": "Registros"
+    "logs": "Registros",
+    "tokens": "Tokens"
   },
   "errors": {
     "generic": "Algo salió mal. Inténtalo de nuevo.",
@@ -23,7 +25,9 @@
     "unauthorized": "Tu sesión terminó. Vuelve a iniciar sesión.",
     "wrong_credentials": "Usuario o contraseña incorrectos.",
     "busy": "Lynx no respondió a tiempo. Inténtalo de nuevo.",
-    "too_many_streams": "Hay demasiados visores de registros abiertos. Cierra uno y vuelve a intentarlo."
+    "too_many_streams": "Hay demasiados visores de registros abiertos. Cierra uno y vuelve a intentarlo.",
+    "too_many_tokens": "Ya hay 20 tokens. Revoca uno primero.",
+    "not_found": "No se encontró."
   },
   "off": {
     "title": "El panel de administración no está disponible",
@@ -271,6 +275,47 @@
     "lagged": "Se saltaron {{count}} líneas (el visor se quedó atrás).",
     "empty": "Ninguna línea coincide.",
     "shown": "{{shown}} de {{total}} líneas",
-    "paused": "En pausa: las líneas nuevas se guardan pero no se desplaza hasta ellas."
+    "paused": "En pausa: las líneas nuevas se guardan pero no se desplaza hasta ellas.",
+    "tabs": {
+      "live": "En vivo",
+      "saved": "Guardados"
+    },
+    "saved": {
+      "intro": "Logs guardados en disco: sobreviven a los reinicios. Hasta 14 días y 1 GB por carpeta; pasado eso se borra el día más viejo, y si el día de hoy solo llega al límite se borran sus líneas más viejas. Los secretos se ocultan.",
+      "folder": "Carpeta",
+      "system": "Sistema (debug)",
+      "panel": "Panel",
+      "systemHint": "Todo lo que hace Lynx, en detalle (nivel debug): para investigar una falla.",
+      "panelHint": "Las mismas líneas que el visor en vivo (nivel normal).",
+      "day": "Día",
+      "level": "Nivel",
+      "allLevels": "Todos los niveles",
+      "atLeast": "{{level}} y peores",
+      "refresh": "Actualizar",
+      "usage": "{{days}} días guardados, {{used}} de {{max}}, se guardan {{keep}} días.",
+      "noFiles": "Todavía no hay nada guardado en esta carpeta.",
+      "older": "Cargar líneas anteriores"
+    }
+  },
+  "tokens": {
+    "intro": "Acceso de solo lectura a este panel para scripts y ayudantes (por ejemplo, un asistente que lea los logs): un token puede leer todo lo de aquí (resumen, actividad, logs, avisos, ajustes) y no puede cambiar nada. Se envía como \"Authorization: Bearer <token>\". Solo funciona donde se puede abrir el panel de admin (tu red).",
+    "newTitle": "Nuevo token",
+    "name": "Nombre",
+    "namePlaceholder": "Para qué es (p. ej. logs de Claude)",
+    "create": "Crear token",
+    "created": "Copia este token ahora: no se va a volver a mostrar.",
+    "copy": "Copiar",
+    "copied": "Copiado",
+    "example": "Ejemplo:",
+    "done": "Listo",
+    "listTitle": "Tokens ({{count}} de {{max}})",
+    "empty": "Todavía no hay tokens.",
+    "createdAt": "creado {{when}}",
+    "lastUsed": "último uso {{when}}",
+    "neverUsed": "nunca usado",
+    "revoke": "Revocar",
+    "revokeQuestion": "¿Revocarlo? Deja de funcionar al instante.",
+    "cancel": "Cancelar",
+    "full": "Tienes {{max}} tokens, el máximo. Revoca uno para crear otro."
   }
 }

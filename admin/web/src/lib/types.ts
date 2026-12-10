@@ -159,3 +159,19 @@ export type AutoUpdate = {
   defaults: { templates: UpdateTemplates; timezone: string }
   serverNow: number
 }
+
+/** Saved log folders: `system` (Lynx at debug) and `panel` (what the live view shows). */
+export type LogKind = 'system' | 'panel'
+export type LogFiles = {
+  kind: LogKind
+  /** Newest first. */
+  files: Array<{ date: string; size: number }>
+  totalBytes: number
+  maxBytes: number
+  keepDays: number
+}
+/** A line of a saved log file. `level` is empty for a line in another shape. */
+export type SavedLogLine = { offset: number; time: string; level: LogLevel | ''; target: string; text: string }
+export type SavedLogPage = { lines: SavedLogLine[]; next: number | null }
+/** A read-only API token (the token itself is only returned once, when it is made). */
+export type ApiToken = { id: number; name: string; createdAt: number; lastUsedAt: number | null }

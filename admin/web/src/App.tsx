@@ -1,4 +1,4 @@
-import { Activity, Gauge, Languages, LogOut, Megaphone, Menu, Moon, ScrollText, SlidersHorizontal, Sun, X } from 'lucide-react'
+import { Activity, Gauge, KeyRound, Languages, LogOut, Megaphone, Menu, Moon, ScrollText, SlidersHorizontal, Sun, X } from 'lucide-react'
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LynxMark } from './components/Logo'
@@ -6,19 +6,21 @@ import { Banner, Button, Card, inputCls, Spinner } from './components/ui'
 import { LANGUAGES, setLanguage } from './i18n'
 import { AdminError, adminApi, setUnauthorizedHandler } from './lib/api'
 import { useErrorText } from './lib/errors'
+import { PATHS, sectionFrom, type Section } from './lib/routes'
 import { ActivityPage } from './pages/Activity'
 import { LogsPage } from './pages/Logs'
 import { NoticesPage } from './pages/Notices'
 import { OverviewPage } from './pages/Overview'
+import { TokensPage } from './pages/Tokens'
 import { TweaksPage } from './pages/Tweaks'
 
-type Section = 'overview' | 'activity' | 'logs' | 'notices' | 'tweaks'
-const SECTIONS: Array<{ id: Section; icon: ReactNode }> = [
+const SECTIONS: Array<{ id: Section; icon: ReactNode; system?: true }> = [
   { id: 'overview', icon: <Gauge size={16} /> },
   { id: 'activity', icon: <Activity size={16} /> },
-  { id: 'logs', icon: <ScrollText size={16} /> },
   { id: 'notices', icon: <Megaphone size={16} /> },
   { id: 'tweaks', icon: <SlidersHorizontal size={16} /> },
+  { id: 'logs', icon: <ScrollText size={16} />, system: true },
+  { id: 'tokens', icon: <KeyRound size={16} />, system: true },
 ]
 const THEME_KEY = 'lynx-admin:theme'
 
@@ -50,10 +52,11 @@ function useTheme(): [boolean, () => void] {
   return [dark, toggle]
 }
 
-/** Section from the URL hash (#logs), so a reload stays on the same page. */
+/** Section from the URL (`/system/logs`; old `#logs` links too), so a reload stays on the same page. */
 function readSection(): Section {
-  const h = location.hash.replace('#', '') as Section
-  return SECTIONS.some((s) => s.id === h) ? h : 'overview'
+  const { section, canonical } = sectionFrom(location.pathname, location.hash)
+  if (!canonical) history.replaceState(null, '', PATHS[section])
+  return section
 }
 
 function Tools({ onLogout }: { onLogout?: () => void }) {
@@ -153,17 +156,21 @@ function Nav({ active, onPick }: { active: Section; onPick: (s: Section) => void
   const { t } = useTranslation()
   return (
     <nav className="space-y-0.5" aria-label={t('app.menu')}>
-      {SECTIONS.map(({ id, icon }) => (
-        <button
-          key={id}
-          type="button"
-          onClick={() => onPick(id)}
-          aria-current={active === id ? 'page' : undefined}
-          className={`flex h-9 w-full items-center gap-2.5 rounded-lg px-3 text-sm font-medium transition-colors ${active === id ? 'bg-accent-500/10 text-accent-700 dark:text-accent-300' : 'text-muted hover:bg-surface-2 hover:text-fg'}`}
-        >
-          {icon}
-          {t(`tabs.${id}`)}
-        </button>
+      {SECTIONS.map(({ id, icon, system }, i) => (
+        <div key={id}>
+          {system && !SECTIONS[i - 1]?.system && (
+            <div className="px-3 pt-3 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">{t('app.system')}</div>
+          )}
+          <button
+            type="button"
+            onClick={() => onPick(id)}
+            aria-current={active === id ? 'page' : undefined}
+            className={`flex h-9 w-full items-center gap-2.5 rounded-lg px-3 text-sm font-medium transition-colors ${active === id ? 'bg-accent-500/10 text-accent-700 dark:text-accent-300' : 'text-muted hover:bg-surface-2 hover:text-fg'}`}
+          >
+            {icon}
+            {t(`tabs.${id}`)}
+          </button>
+        </div>
       ))}
     </nav>
   )
@@ -193,10 +200,17 @@ export default function AdminApp() {
     return () => setUnauthorizedHandler(null)
   }, [check, t])
 
+  // Back and forward move between sections.
+  useEffect(() => {
+    const onPop = () => setSection(sectionFrom(location.pathname, location.hash).section)
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
   const pick = (s: Section) => {
     setSection(s)
     setMenuOpen(false)
-    history.replaceState(null, '', `#${s}`)
+    if (location.pathname !== PATHS[s]) history.pushState(null, '', PATHS[s])
     window.scrollTo({ top: 0 })
   }
 
@@ -282,6 +296,7 @@ export default function AdminApp() {
           {section === 'logs' && <LogsPage />}
           {section === 'notices' && <NoticesPage />}
           {section === 'tweaks' && <TweaksPage />}
+          {section === 'tokens' && <TokensPage />}
         </main>
       </div>
     </div>

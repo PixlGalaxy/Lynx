@@ -6,14 +6,16 @@
     "lightTheme": "Light theme",
     "darkTheme": "Dark theme",
     "loading": "Loading...",
-    "menu": "Menu"
+    "menu": "Menu",
+    "system": "System"
   },
   "tabs": {
     "overview": "Overview",
     "notices": "Notices",
     "tweaks": "Tweaks",
     "activity": "Activity",
-    "logs": "Logs"
+    "logs": "Logs",
+    "tokens": "Tokens"
   },
   "errors": {
     "generic": "Something went wrong. Please try again.",
@@ -23,7 +25,9 @@
     "unauthorized": "Your session ended. Sign in again.",
     "wrong_credentials": "Wrong username or password.",
     "busy": "Lynx did not answer in time. Try again.",
-    "too_many_streams": "Too many log viewers are open. Close one and try again."
+    "too_many_streams": "Too many log viewers are open. Close one and try again.",
+    "too_many_tokens": "There are already 20 tokens. Revoke one first.",
+    "not_found": "That was not found."
   },
   "off": {
     "title": "The admin panel is not available",
@@ -271,6 +275,47 @@
     "lagged": "Skipped {{count}} lines (the viewer fell behind).",
     "empty": "No lines match.",
     "shown": "{{shown}} of {{total}} lines",
-    "paused": "Paused: new lines are kept but not scrolled to."
+    "paused": "Paused: new lines are kept but not scrolled to.",
+    "tabs": {
+      "live": "Live",
+      "saved": "Saved"
+    },
+    "saved": {
+      "intro": "Logs saved on disk: they survive restarts. Up to 14 days and 1 GB per folder; past that the oldest day is deleted, and if today alone reaches the limit its oldest lines go. Secrets are redacted.",
+      "folder": "Folder",
+      "system": "System (debug)",
+      "panel": "Panel",
+      "systemHint": "Everything Lynx does, in detail (debug level): for digging into a failure.",
+      "panelHint": "The same lines as the live view (normal level).",
+      "day": "Day",
+      "level": "Level",
+      "allLevels": "All levels",
+      "atLeast": "{{level}} and worse",
+      "refresh": "Refresh",
+      "usage": "{{days}} days saved, {{used}} of {{max}}, kept {{keep}} days.",
+      "noFiles": "Nothing saved yet in this folder.",
+      "older": "Load older lines"
+    }
+  },
+  "tokens": {
+    "intro": "Read-only access to this admin panel for scripts and helpers (for example an assistant reading the logs): a token can read everything here (overview, activity, logs, notices, settings) and change nothing. Send it as \"Authorization: Bearer <token>\". It only works where the admin panel is reachable (your network).",
+    "newTitle": "New token",
+    "name": "Name",
+    "namePlaceholder": "What it is for (e.g. Claude logs)",
+    "create": "Create token",
+    "created": "Copy this token now: it will not be shown again.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "example": "Example:",
+    "done": "Done",
+    "listTitle": "Tokens ({{count}} of {{max}})",
+    "empty": "No tokens yet.",
+    "createdAt": "created {{when}}",
+    "lastUsed": "last used {{when}}",
+    "neverUsed": "never used",
+    "revoke": "Revoke",
+    "revokeQuestion": "Revoke it? It stops working at once.",
+    "cancel": "Cancel",
+    "full": "You have {{max}} tokens, the most allowed. Revoke one to make another."
   }
 }
