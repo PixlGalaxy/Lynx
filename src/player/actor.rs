@@ -248,6 +248,9 @@ enum TrackEnd {
     Failed,
 }
 
+/// An end this far before the audio's length is a broken stream, not the end (see `ended_early`).
+const EARLY_END_GRACE_MS: u64 = 15_000;
+
 /// Near its end a stop is the track finishing (a jam follower or a loop moves on just before the
 /// end signal), not a skip.
 const SKIP_GRACE_MS: u64 = 5_000;
@@ -1489,7 +1492,21 @@ impl Player {
                     self.send_position();
                 }
             }
-            TrackSignal::End => self.next_track(false).await,
+            TrackSignal::End => {
+                // songbird reports a stream that broke mid-track (e.g. a 403 on the rest of a
+                // prefetched URL) as a normal end: go on from there instead of skipping the rest.
+                if let Some((entry, at)) = self.ended_early() {
+                    warn!(
+                        guild = self.guild_id,
+                        track = %entry.info.url,
+                        position = at,
+                        "stream ended early; resolving it again to go on there"
+                    );
+                    self.reresolve(&entry, Some(at).filter(|ms| *ms > 0));
+                    return;
+                }
+                self.next_track(false).await
+            }
             TrackSignal::Error => {
                 // The stream URL was refused (e.g. a 403 on a prefetched URL, or an URL that went
                 // stale mid-track): resolve it again once instead of failing the track, and go on
@@ -1791,6 +1808,19 @@ impl Player {
         // or the cleanup would kill the new yt-dlp process and remove its folder.
         self.spawn_prepare_after_cleanup(entry);
         self.publish();
+    }
+
+    /// The playing track stopped well before the end of its audio (once per track: a second early
+    /// end is taken as the real one). Returns it and where it stopped.
+    fn ended_early(&self) -> Option<(Entry, u64)> {
+        let p = self.playing.as_ref()?;
+        if !p.became_playable || self.stream_retry == Some(p.entry.uid) {
+            return None;
+        }
+        // The length of what plays (the Spotify length may differ from the upload's).
+        let length = p.playable.stream.duration_ms.or(p.entry.info.duration_ms).filter(|d| *d > 0)?;
+        let at = p.position_ms();
+        (at + EARLY_END_GRACE_MS < length).then(|| (p.entry.clone(), at))
     }
 
     /// The playing input did not become playable in time: handle it like a stream error.
