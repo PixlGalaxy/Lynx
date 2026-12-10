@@ -226,6 +226,32 @@ struct JamLink {
     has_humans: bool,
 }
 
+/// Count a cut of `p` as a skip: only once it played, and not in its last seconds.
+fn count_skip(p: &Playing) {
+    if !p.became_playable {
+        return;
+    }
+    let near_end = p
+        .entry
+        .info
+        .duration_ms
+        .is_some_and(|d| d > 0 && p.position_ms() + SKIP_GRACE_MS >= d);
+    if !near_end {
+        crate::stats::count(crate::stats::Counter::TracksSkipped);
+    }
+}
+
+/// A track stop that is not a skip (see `Actor::track_ends`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrackEnd {
+    Finished,
+    Failed,
+}
+
+/// Near its end a stop is the track finishing (a jam follower or a loop moves on just before the
+/// end signal), not a skip.
+const SKIP_GRACE_MS: u64 = 5_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Detach {
     /// This channel left (leave, moved).
@@ -401,6 +427,9 @@ struct Player {
     failures: u32,
     /// Track already re-resolved once after failing before it could play (stale or refused URL).
     stream_retry: Option<Uuid>,
+    /// Why the next `end_track` happens when it is not a cut (it ended, or it failed): anything
+    /// else that stops a playing track counts as skipped.
+    track_ends: Option<TrackEnd>,
     seek_trouble: Option<SeekTrouble>,
     /// The playing input must be playable by then (see `PLAYABLE_TIMEOUT`).
     playable_deadline: Option<Instant>,
@@ -459,6 +488,7 @@ pub async fn run(s: Spawn) {
         votes: Votes::default(),
         failures: 0,
         stream_retry: None,
+        track_ends: None,
         seek_trouble: None,
         playable_deadline: None,
         reconcile_at: None,
@@ -1316,8 +1346,12 @@ impl Player {
 
     /// Stop the songbird track (if any), count the play and free its resources.
     fn end_track(&mut self) {
+        let ends = self.track_ends.take();
         let Some(p) = self.stop_input() else { return };
         self.record_play(&p);
+        if ends.is_none() {
+            count_skip(&p);
+        }
         let next_is_same = self.queue.current().is_some_and(|e| e.uid == p.entry.uid)
             && self.queue.loop_mode == crate::store::LoopMode::Track;
         if !next_is_same {
@@ -1328,6 +1362,9 @@ impl Player {
     /// The current track finished (`skip: false`) or was skipped: move on. In a jam the shared
     /// queue moves on instead (every member follows).
     async fn next_track(&mut self, skip: bool) {
+        if !skip {
+            self.track_ends = Some(TrackEnd::Finished);
+        }
         if let Some(link) = &self.jam {
             let (key, seq) = (self.key(), link.seq);
             link.handle.post(if skip {
@@ -1349,6 +1386,7 @@ impl Player {
 
     async fn failed(&mut self, entry: Entry, reason: &str) {
         crate::stats::count(crate::stats::Counter::TracksFailed);
+        self.track_ends = Some(TrackEnd::Failed);
         if let Some(link) = &self.jam {
             // Silent until the next shared track; the jam skips only when no channel can play it.
             warn!(guild = self.guild_id, track = %entry.info.url, %reason, "jam track failed here");
@@ -2776,6 +2814,10 @@ impl Player {
             let _ = p.handle.stop();
             if reason != EndReason::Shutdown {
                 self.record_play(&p);
+            }
+            // Stopping the music cuts the track; the channel emptying, a restart or a disconnect do not.
+            if matches!(reason, EndReason::Stopped { .. }) {
+                count_skip(&p);
             }
         }
         // The channel dirs (heads included) are removed below.

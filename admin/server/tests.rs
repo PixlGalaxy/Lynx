@@ -75,6 +75,7 @@ async fn app_state() -> AppState {
         notices: NoticeBoard::default(),
         updates: Default::default(),
         limits: Default::default(),
+        lifetime: Some(Arc::new(crate::lifetime::Lifetime::open_in_memory().await.unwrap())),
         shutdown: CancellationToken::new(),
     }
 }
@@ -1007,5 +1008,28 @@ async fn saved_log_files_list_page_and_download() {
         "attachment; filename=\"lynx-system-2026-12-09.log\""
     );
     let r = h.send("GET", "/api/logs/file/download?date=2026-12-09", None, None, &[]).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn lifetime_stats_count_what_is_not_saved_yet() {
+    let h = harness().await;
+    let admin = h.login().await;
+    crate::stats::command("play");
+    crate::stats::count(crate::stats::Counter::TracksSkipped);
+    crate::stats::guild_seen(424242);
+    let r = h.send("GET", "/api/activity/lifetime", Some(&admin), None, &[]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body["totals"]["commands"].as_u64().unwrap() >= 1);
+    assert!(r.body["totals"]["tracksSkipped"].as_u64().unwrap() >= 1);
+    assert!(r.body["servers"].as_i64().unwrap() >= 1);
+    assert_eq!(r.body["series"]["commands"].as_array().unwrap().len(), 90);
+    assert!(r.body["commands"].as_array().unwrap().iter().any(|c| c["name"] == "play"));
+    // Saved to the database, the totals stay.
+    let lifetime = h.state.lifetime.clone().unwrap();
+    lifetime.flush().await;
+    let r = h.send("GET", "/api/activity/lifetime", Some(&admin), None, &[]).await;
+    assert!(r.body["totals"]["tracksSkipped"].as_u64().unwrap() >= 1);
+    let r = h.send("GET", "/api/activity/lifetime", None, None, &[]).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }

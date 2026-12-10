@@ -228,6 +228,7 @@ pub fn router(state: AdminState, web_dir: Option<PathBuf>) -> Router {
         .route("/api/logout", post(auth::logout))
         .route("/api/overview", get(routes::overview))
         .route("/api/activity", get(routes::activity))
+        .route("/api/activity/lifetime", get(routes::lifetime))
         .route("/api/logs", get(logs::recent))
         .route("/api/logs/stream", get(logs::stream))
         .route("/api/logs/files", get(logfiles::files))

@@ -333,6 +333,7 @@ async fn command(lynx: &Lynx, http: &Http, cmd: &CommandInteraction) {
         &cmd.user,
     );
     crate::stats::command(&cmd.data.name);
+    crate::stats::guild_seen(inv.guild_id);
     if inv.guild_id == 0 {
         return inv.send(inv.err("guild_only", &[])).await;
     }
@@ -1246,6 +1247,7 @@ async fn component(lynx: &Lynx, http: &Http, c: &ComponentInteraction) {
     if inv.guild_id == 0 {
         return;
     }
+    crate::stats::guild_seen(inv.guild_id);
     let Some(id) = CustomId::parse(&c.data.custom_id) else {
         crate::stats::button("other");
         return;

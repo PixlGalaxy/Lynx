@@ -7,9 +7,10 @@
 //! so the average is exact and the p95 is an estimate within one bucket.
 
 use std::{
+    collections::HashSet,
     sync::{
         atomic::{AtomicI64, AtomicU64, Ordering::Relaxed},
-        LazyLock,
+        LazyLock, Mutex,
     },
     time::Duration,
 };
@@ -29,6 +30,8 @@ pub enum Counter {
     ApiRequests,
     TracksStarted,
     TracksFailed,
+    /// Tracks cut before their end (skip, previous, skip to, stop...) after they started playing.
+    TracksSkipped,
     Searches,
     /// Stream URL resolves that ran yt-dlp (cache misses), from the track start timings.
     Resolves,
@@ -38,13 +41,14 @@ pub enum Counter {
     Errors,
 }
 
-const COUNTERS: [(Counter, &str); 12] = [
+const COUNTERS: [(Counter, &str); 13] = [
     (Counter::Commands, "commands"),
     (Counter::Buttons, "buttons"),
     (Counter::Autocomplete, "autocomplete"),
     (Counter::ApiRequests, "apiRequests"),
     (Counter::TracksStarted, "tracksStarted"),
     (Counter::TracksFailed, "tracksFailed"),
+    (Counter::TracksSkipped, "tracksSkipped"),
     (Counter::Searches, "searches"),
     (Counter::Resolves, "resolves"),
     (Counter::ResolvesCached, "resolvesCached"),
@@ -171,6 +175,26 @@ impl Bucket {
         }
     }
 
+    fn add_counter(&self, c: Counter) {
+        let i = COUNTERS.iter().position(|(x, _)| *x == c).unwrap_or(0);
+        self.counters[i].fetch_add(1, Relaxed);
+    }
+
+    fn add_command(&self, name: &str) {
+        self.commands[index_of(&COMMANDS, name)].fetch_add(1, Relaxed);
+        self.add_counter(Counter::Commands);
+    }
+
+    fn add_button(&self, kind: &str) {
+        self.buttons[index_of(&BUTTONS, kind)].fetch_add(1, Relaxed);
+        self.add_counter(Counter::Buttons);
+    }
+
+    fn add_api(&self, group: &str) {
+        self.api[index_of(&API_GROUPS, group)].fetch_add(1, Relaxed);
+        self.add_counter(Counter::ApiRequests);
+    }
+
     fn clear(&self) {
         for a in self
             .counters
@@ -230,26 +254,19 @@ impl Stats {
     }
 
     pub fn count_at(&self, minute: i64, c: Counter) {
-        let i = COUNTERS.iter().position(|(x, _)| *x == c).unwrap_or(0);
-        self.bucket(minute).counters[i].fetch_add(1, Relaxed);
+        self.bucket(minute).add_counter(c);
     }
 
     pub fn command_at(&self, minute: i64, name: &str) {
-        let b = self.bucket(minute);
-        b.commands[index_of(&COMMANDS, name)].fetch_add(1, Relaxed);
-        b.counters[0].fetch_add(1, Relaxed);
+        self.bucket(minute).add_command(name);
     }
 
     pub fn button_at(&self, minute: i64, kind: &str) {
-        let b = self.bucket(minute);
-        b.buttons[index_of(&BUTTONS, kind)].fetch_add(1, Relaxed);
-        b.counters[1].fetch_add(1, Relaxed);
+        self.bucket(minute).add_button(kind);
     }
 
     pub fn api_at(&self, minute: i64, group: &str) {
-        let b = self.bucket(minute);
-        b.api[index_of(&API_GROUPS, group)].fetch_add(1, Relaxed);
-        b.counters[3].fetch_add(1, Relaxed);
+        self.bucket(minute).add_api(group);
     }
 
     pub fn timing_at(&self, minute: i64, t: Timing, d: Duration) {
@@ -367,20 +384,78 @@ fn minute_now() -> i64 {
     now_secs().div_euclid(60)
 }
 
+/// Counts since the last [`take_pending`]: what the lifetime database (`crate::lifetime`) has not
+/// added up yet.
+static PENDING: LazyLock<Bucket> = LazyLock::new(Bucket::new);
+/// Servers seen since the last [`take_pending`] (where a command ran or a player started).
+static PENDING_GUILDS: LazyLock<Mutex<HashSet<u64>>> = LazyLock::new(Default::default);
+
 pub fn count(c: Counter) {
     GLOBAL.count_at(minute_now(), c);
+    PENDING.add_counter(c);
 }
 
 pub fn command(name: &str) {
     GLOBAL.command_at(minute_now(), name);
+    PENDING.add_command(name);
 }
 
 pub fn button(kind: &str) {
     GLOBAL.button_at(minute_now(), kind);
+    PENDING.add_button(kind);
 }
 
 pub fn api(group: &str) {
     GLOBAL.api_at(minute_now(), group);
+    PENDING.add_api(group);
+}
+
+/// The bot was used in this server (a command or a player); counted once in the lifetime totals.
+pub fn guild_seen(guild_id: u64) {
+    if guild_id != 0 {
+        PENDING_GUILDS.lock().unwrap_or_else(|p| p.into_inner()).insert(guild_id);
+    }
+}
+
+/// Counts by name (only the ones above zero): `counters` by counter name, then per command,
+/// button kind and API route group.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub counters: Vec<(&'static str, u64)>,
+    pub commands: Vec<(&'static str, u64)>,
+    pub buttons: Vec<(&'static str, u64)>,
+    pub api: Vec<(&'static str, u64)>,
+}
+
+fn read_counts(b: &Bucket, take: bool) -> Counts {
+    let get = |a: &AtomicU64| if take { a.swap(0, Relaxed) } else { a.load(Relaxed) };
+    let named = |names: &[&'static str], values: &[AtomicU64]| -> Vec<(&'static str, u64)> {
+        names.iter().zip(values).map(|(n, a)| (*n, get(a))).filter(|(_, v)| *v > 0).collect()
+    };
+    let counter_names: Vec<&'static str> = COUNTERS.iter().map(|(_, n)| *n).collect();
+    Counts {
+        counters: named(&counter_names, &b.counters),
+        commands: named(&COMMANDS, &b.commands),
+        buttons: named(&BUTTONS, &b.buttons),
+        api: named(&API_GROUPS, &b.api),
+    }
+}
+
+/// Take (and reset) the counts and servers not added to the lifetime totals yet.
+pub fn take_pending() -> (Counts, Vec<u64>) {
+    let guilds = std::mem::take(&mut *PENDING_GUILDS.lock().unwrap_or_else(|p| p.into_inner()));
+    (read_counts(&PENDING, true), guilds.into_iter().collect())
+}
+
+/// The counts not added to the lifetime totals yet, left in place (a live summary adds them).
+pub fn peek_pending() -> (Counts, Vec<u64>) {
+    let guilds = PENDING_GUILDS.lock().unwrap_or_else(|p| p.into_inner()).iter().copied().collect();
+    (read_counts(&PENDING, false), guilds)
+}
+
+/// Every counter name, in display order.
+pub fn counter_names() -> impl Iterator<Item = &'static str> {
+    COUNTERS.iter().map(|(_, n)| *n)
 }
 
 pub fn timing(t: Timing, d: Duration) {

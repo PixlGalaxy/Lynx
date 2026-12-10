@@ -712,6 +712,7 @@ impl PlayerManager {
             bot = req.bot_index,
             "player started"
         );
+        crate::stats::guild_seen(req.guild_id);
         let spawn = actor::Spawn {
             manager: self.clone(),
             req,

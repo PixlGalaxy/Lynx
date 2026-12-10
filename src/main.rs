@@ -6,6 +6,7 @@ mod api;
 mod config;
 mod discord;
 mod i18n;
+mod lifetime;
 mod limits;
 mod log_time;
 mod logfile;
@@ -67,6 +68,8 @@ pub struct AppState {
     pub updates: UpdateChecker,
     /// Per-user rate limits shared by the panel and the Discord commands.
     pub limits: Arc<limits::UserLimits>,
+    /// Lifetime usage statistics (admin panel > Activity); None when its database can't be opened.
+    pub lifetime: Option<Arc<lifetime::Lifetime>>,
     pub shutdown: CancellationToken,
 }
 
@@ -166,6 +169,20 @@ async fn main() -> Result<()> {
 
     let ytdlp_version = Arc::new(YtdlpVersion::default());
     let limits = Arc::new(limits::UserLimits::default());
+    // Lifetime stats next to the panel logs (`APPDATA_DIR/logs/panel/stats.db`), flushed every minute.
+    let lifetime = match lifetime::Lifetime::open(
+        &logfile::dir(&config.appdata_dir, logfile::Kind::Panel).join("stats.db"),
+        log_time::LocalTimer::from_env().tz(),
+    )
+    .await
+    {
+        Ok(l) => Some(Arc::new(l)),
+        Err(e) => {
+            warn!(error = %e, "lifetime stats are off: could not open their database");
+            None
+        }
+    };
+    let lifetime_task = lifetime.clone().map(|l| l.spawn(shutdown.clone()));
     let state = AppState {
         config: config.clone(),
         store: store.clone(),
@@ -179,6 +196,7 @@ async fn main() -> Result<()> {
         notices: notices.clone(),
         updates: updates.clone(),
         limits: limits.clone(),
+        lifetime,
         shutdown: shutdown.clone(),
     };
     let lynx = Arc::new(Lynx {
@@ -238,6 +256,10 @@ async fn main() -> Result<()> {
         let _ = notice_task.await;
         let _ = update_task.await;
         let _ = maintenance.await;
+        // Its last flush counts what happened up to the shutdown.
+        if let Some(t) = lifetime_task {
+            let _ = t.await;
+        }
         for t in ai_tasks {
             let _ = t.await;
         }

@@ -253,6 +253,7 @@ async fn harness_opts(
         notices: Default::default(),
         updates: Default::default(),
         limits: Default::default(),
+        lifetime: None,
         shutdown: CancellationToken::new(),
     };
     let fake = Arc::new(Fake::default());

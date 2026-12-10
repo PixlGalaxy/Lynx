@@ -89,6 +89,21 @@ pub async fn activity(_: Reader) -> Json<Value> {
     Json(v)
 }
 
+/// `GET /api/activity/lifetime`: totals since the first start, one bar per day for the last 90
+/// days and how many servers ever used the bot (`crate::lifetime`).
+pub async fn lifetime(_: Reader, State(st): State<AdminState>) -> AdminResult<Json<Value>> {
+    let Some(l) = st.app().lifetime.clone() else {
+        return Err(AdminError::not_found("lifetime stats are off (their database could not be opened)"));
+    };
+    st.on_main(async move { l.summary().await })
+        .await?
+        .map(Json)
+        .map_err(|e| {
+            tracing::warn!(error = %e, "could not read the lifetime stats");
+            AdminError::internal()
+        })
+}
+
 fn notices_json(list: &[Notice]) -> Value {
     let now = now_secs();
     let items: Vec<Value> = list.iter().map(|n| n.admin_json(now)).collect();
