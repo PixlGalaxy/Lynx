@@ -8,6 +8,7 @@ mod discord;
 mod i18n;
 mod limits;
 mod log_time;
+mod logfile;
 mod logs;
 mod names;
 mod notices;
@@ -77,19 +78,28 @@ async fn main() -> Result<()> {
     }
     discord::about::mark_start();
     {
-        use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
-        let filter = tracing_subscriber::EnvFilter::try_from_env("LOG_LEVEL")
-            .unwrap_or_else(|_| "info,serenity=warn,songbird=warn,sqlx=warn,symphonia=warn,symphonia_format_mkv=warn".into());
-        // stdout as before, plus the admin panel's live log tee (bounded, never blocks).
+        use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, Layer};
+        const QUIET: &str = "serenity=warn,songbird=warn,sqlx=warn,symphonia=warn,symphonia_format_mkv=warn";
+        let console = || {
+            tracing_subscriber::EnvFilter::try_from_env("LOG_LEVEL").unwrap_or_else(|_| format!("info,{QUIET}").into())
+        };
+        let timer = log_time::LocalTimer::from_env();
+        // Persistent files under APPDATA_DIR/logs (read from the process environment, like TZ):
+        // `panel/` gets what the console and the admin panel get, `system/` Lynx at debug.
+        let appdata = std::env::var_os("APPDATA_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| "./appdata".into());
+        let (system_file, panel_file) = logfile::start(&appdata, timer.tz());
         tracing_subscriber::registry()
-            .with(filter)
             // Server and channel ids in log fields show as names (see `names`).
             .with(
                 tracing_subscriber::fmt::layer()
-                    .with_timer(log_time::LocalTimer::from_env())
-                    .fmt_fields(names::NamedFields),
+                    .with_timer(timer)
+                    .fmt_fields(names::NamedFields)
+                    .with_filter(console()),
             )
-            .with(logs::TeeLayer)
+            // The admin panel's live log tee (bounded, never blocks).
+            .with(logs::TeeLayer.with_filter(console()))
+            .with(panel_file.with_filter(console()))
+            .with(system_file.with_filter(tracing_subscriber::EnvFilter::new(format!("info,lynx=debug,{QUIET}"))))
             .init();
     }
 
@@ -239,6 +249,8 @@ async fn main() -> Result<()> {
     let _ = tokio::time::timeout(Duration::from_secs(5), session_task).await;
     store.close().await;
     info!("bye");
+    // Buffered log lines reach the files before the process ends.
+    logfile::flush_all();
     Ok(())
 }
 

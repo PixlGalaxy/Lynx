@@ -23,6 +23,18 @@ impl LocalTimer {
             .and_then(|raw| crate::updates::schedule::parse_tz(&raw));
         Self { tz }
     }
+
+    pub fn tz(&self) -> Option<Tz> {
+        self.tz
+    }
+}
+
+/// Today in the log zone (UTC without one): the day a log line belongs to.
+pub fn local_date(now: DateTime<Utc>, tz: Option<Tz>) -> chrono::NaiveDate {
+    match tz {
+        Some(tz) => now.with_timezone(&tz).date_naive(),
+        None => now.date_naive(),
+    }
 }
 
 pub fn format(now: DateTime<Utc>, tz: Option<Tz>) -> String {

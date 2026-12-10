@@ -150,31 +150,42 @@ impl Visit for Fields {
     }
 }
 
+pub fn level_name(level: &Level) -> &'static str {
+    match *level {
+        Level::ERROR => "error",
+        Level::WARN => "warn",
+        Level::INFO => "info",
+        Level::DEBUG => "debug",
+        Level::TRACE => "trace",
+    }
+}
+
+/// An event as (target, message plus `key=value` fields), unredacted. Server and channel ids in
+/// the fields show as names; events forwarded from the `log` crate keep their real target.
+pub fn event_text(event: &Event<'_>) -> (String, String) {
+    let mut f = Fields {
+        message: String::new(),
+        rest: String::new(),
+        log_target: None,
+    };
+    event.record(&mut f);
+    f.message.push_str(&f.rest);
+    let target = f.log_target.unwrap_or_else(|| event.metadata().target().to_owned());
+    let len = f.message.trim_end().len();
+    f.message.truncate(len);
+    (target, f.message)
+}
+
 impl<S: Subscriber> Layer<S> for TeeLayer {
     fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
-        let meta = event.metadata();
-        let level = match *meta.level() {
-            Level::ERROR => {
-                stats::count(Counter::Errors);
-                "error"
-            }
-            Level::WARN => {
-                stats::count(Counter::Warnings);
-                "warn"
-            }
-            Level::INFO => "info",
-            Level::DEBUG => "debug",
-            Level::TRACE => "trace",
-        };
-        let mut f = Fields {
-            message: String::new(),
-            rest: String::new(),
-            log_target: None,
-        };
-        event.record(&mut f);
-        f.message.push_str(&f.rest);
-        let target = f.log_target.as_deref().unwrap_or(meta.target());
-        GLOBAL.push(level, target, f.message.trim_end());
+        let level = *event.metadata().level();
+        match level {
+            Level::ERROR => stats::count(Counter::Errors),
+            Level::WARN => stats::count(Counter::Warnings),
+            _ => {}
+        }
+        let (target, text) = event_text(event);
+        GLOBAL.push(level_name(&level), &target, &text);
     }
 }
 
@@ -196,6 +207,21 @@ fn looks_like_discord_token(w: &str) -> bool {
 fn looks_like_session_token(w: &str) -> bool {
     w.len() >= 40 && w.chars().all(|c| c.is_ascii_hexdigit())
 }
+
+/// URL query parameters whose value is a secret.
+const URL_SECRETS: [&str; 11] = [
+    "sig",
+    "lsig",
+    "signature",
+    "client_secret",
+    "access_token",
+    "refresh_token",
+    "id_token",
+    "code",
+    "token",
+    "password",
+    "key",
+];
 
 /// Replace secrets that should never be logged with `[redacted]`.
 pub fn redact(s: &str) -> String {
@@ -231,7 +257,26 @@ pub fn redact(s: &str) -> String {
             from = (value_start + "[redacted]".len()).min(out.len());
         }
     }
-    // 2. Token-shaped words anywhere.
+    // 2. Secrets in URL query strings (`?key=value` / `&key=value`): stream signatures, OAuth
+    //    codes and tokens. The value runs to the next `&`, quote or space.
+    for key in URL_SECRETS {
+        for sep in ['?', '&'] {
+            let marker = format!("{sep}{key}=");
+            let mut from = 0;
+            while let Some(pos) = out[from..].to_ascii_lowercase().find(&marker).map(|p| p + from) {
+                let value_start = pos + marker.len();
+                let value_end = out[value_start..]
+                    .find(|c: char| c == '&' || c == '"' || c == '\'' || c.is_whitespace())
+                    .map(|e| value_start + e)
+                    .unwrap_or(out.len());
+                if value_end > value_start && &out[value_start..value_end] != "[redacted]" {
+                    out.replace_range(value_start..value_end, "[redacted]");
+                }
+                from = (value_start + "[redacted]".len()).min(out.len());
+            }
+        }
+    }
+    // 3. Token-shaped words anywhere.
     let mut result = String::with_capacity(out.len());
     let mut word = String::new();
     let flush = |word: &mut String, result: &mut String| {
@@ -312,5 +357,15 @@ mod tests {
         let plain = "track start: match=- meta=120ms resolve=640ms total=1.2s guild=123456789012345678";
         assert_eq!(redact(plain), plain);
         assert_eq!(redact("yt-dlp updated to 2026.11.23"), "yt-dlp updated to 2026.11.23");
+        // URL secrets; other parameters and a plain `code=` field stay.
+        assert_eq!(
+            redact("GET https://r1.googlevideo.com/videoplayback?id=7&sig=AbC-123&lsig=x_y&mime=audio%2Fwebm failed"),
+            "GET https://r1.googlevideo.com/videoplayback?id=7&sig=[redacted]&lsig=[redacted]&mime=audio%2Fwebm failed"
+        );
+        assert_eq!(
+            redact("callback?code=abc123&state=s"),
+            "callback?code=[redacted]&state=s"
+        );
+        assert_eq!(redact("http status code=403"), "http status code=403");
     }
 }
