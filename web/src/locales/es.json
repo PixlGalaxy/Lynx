@@ -539,7 +539,7 @@
         "description": "Abre este panel.",
         "example": "/panel"
       },
-      "ai": {
+      "radio": {
         "description": "Enciende la radio IA, con un texto opcional. Úsalo otra vez o usa /stop para apagarla.",
         "example": "/radio prompt:música tranquila para estudiar"
       }

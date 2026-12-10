@@ -28,7 +28,7 @@ const COMMANDS: Array<{ name: string; access: Access; ai?: boolean }> = [
   { name: 'invite', access: 'anyone' },
   { name: 'about', access: 'anyone' },
   { name: 'panel', access: 'anyone' },
-  { name: 'ai', access: 'anyone', ai: true },
+  { name: 'radio', access: 'anyone', ai: true },
 ]
 
 const PANEL_AREAS: Array<{ id: string; ai?: boolean }> = [
