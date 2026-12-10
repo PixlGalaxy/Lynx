@@ -238,8 +238,34 @@ pub enum Pick {
     Closest(usize),
 }
 
+/// Most apart a title-only match may be (see [`title_twin`]).
+pub const TITLE_ONLY_MAX_DIFF_MS: u64 = 10_000;
+
+/// The same song by title and length when the artist does not match: Spotify sometimes credits a
+/// compilation ("Merengues Dorados") instead of the artist, so the upload ("Jorge correa -
+/// Carmelina") never scores. Same cleaned title (on either side of an "Artist - " split), the
+/// same kind of recording and at most [`TITLE_ONLY_MAX_DIFF_MS`] apart. Returns the gap.
+pub fn title_twin(src: &TrackInfo, cand: &TrackInfo) -> Option<u64> {
+    let (Some(a), Some(b)) = (src.duration_ms, cand.duration_ms) else {
+        return None;
+    };
+    let gap = a.abs_diff(b);
+    if gap > TITLE_ONLY_MAX_DIFF_MS || !same_variants(&src.title, &cand.title) {
+        return None;
+    }
+    let want = clean_title(&src.title);
+    if want.is_empty() {
+        return None;
+    }
+    let mut parts = vec![cand.title.as_str()];
+    if let Some((left, right)) = cand.title.split_once(" - ") {
+        parts.extend([left, right]);
+    }
+    parts.into_iter().any(|p| clean_title(p) == want).then_some(gap)
+}
+
 /// Choose among the candidates: the best exact one, else the best one at all (still above
-/// `ACCEPT`), else nothing.
+/// `ACCEPT`), else one with the same title and length ([`title_twin`]), else nothing.
 pub fn pick(src: &TrackInfo, cands: &[Candidate]) -> Option<Pick> {
     let scored: Vec<(usize, i32)> =
         cands.iter().enumerate().map(|(i, c)| (i, score(src, c))).filter(|(_, s)| *s >= ACCEPT).collect();
@@ -250,7 +276,18 @@ pub fn pick(src: &TrackInfo, cands: &[Candidate]) -> Option<Pick> {
             .max_by_key(|(_, s)| *s)
             .map(|(i, _)| *i)
     };
-    top(true).map(Pick::Exact).or_else(|| top(false).map(Pick::Closest))
+    let twin = || {
+        cands
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| title_twin(src, &c.track).map(|gap| (i, gap)))
+            .min_by_key(|(_, gap)| *gap)
+            .map(|(i, _)| i)
+    };
+    top(true)
+        .map(Pick::Exact)
+        .or_else(|| top(false).map(Pick::Closest))
+        .or_else(|| twin().map(Pick::Closest))
 }
 
 /// The text query used for the song search.
@@ -482,6 +519,27 @@ mod tests {
     }
 
     #[test]
+    fn a_compilation_credit_still_finds_the_song_by_title_and_length() {
+        // Spotify: "Carmelina" by "Merengues Dorados" (a compilation), 4:03.
+        let s = src("Carmelina", &["Merengues Dorados"], 243);
+        let c = [
+            song("xABgLvlMVfA", "Carmelina", &["Willie Colón"], 359),
+            song("cAnzGoGTTwA", "Dime Adios Carmelina", &["Conjunto Yumuri"], 299),
+            video("Jay4N7JaxY0", "Jorge correa - Carmelina", "Joe Quispe", 248),
+            video("kzWIOwy3zfo", "carmelina - jorge correa", "Diego Galarza", 221),
+        ];
+        assert!(best(&s, &c).is_none(), "no candidate scores: the artist never matches");
+        assert_eq!(super::pick(&s, &c), Some(Pick::Closest(2)), "same title, 5 s apart");
+        // Same title but another length, or another kind of recording: nothing.
+        let far = [video("a", "Jorge correa - Carmelina", "x", 290)];
+        assert_eq!(super::pick(&s, &far), None);
+        let live = [video("b", "Carmelina (En Vivo)", "x", 243)];
+        assert_eq!(super::pick(&s, &live), None);
+        let other = [video("c", "Carmelina Mia", "x", 250)];
+        assert_eq!(super::pick(&s, &other), None);
+    }
+
+    #[test]
     fn duration_rule() {
         let s = cospe();
         assert!(!duration_fits(&s, &other_remix().track), "58 s apart is another recording");
@@ -639,6 +697,13 @@ mod tests {
         println!("cospe match: {:?} closest={:?}", m.track.youtube_id, m.closest);
         assert!(m.closest.is_none());
         assert_ne!(m.track.youtube_id.as_deref(), Some("zvHy_DqR63s"));
+
+        // Credited to a compilation on Spotify: found by title and length, played with a notice.
+        let mut s = src("Carmelina", &["Merengues Dorados"], 243);
+        s.spotify_id = Some("0jbWzbyfQ6X45AvzgNfOYj".into());
+        let m = find(&yt, &store, Duration::from_secs(60), &s).await.unwrap();
+        println!("carmelina match: {:?} closest={:?}", m.track.youtube_id, m.closest);
+        assert!(m.closest.is_some());
         store.close().await;
         let _ = std::fs::remove_file(path);
     }
