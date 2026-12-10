@@ -3,6 +3,7 @@
 import type {
   Activity,
   ApiToken,
+  Lifetime,
   AutoUpdate,
   AutoUpdateSettings,
   HealthReport,
@@ -74,6 +75,7 @@ export const adminApi = {
   logout: () => request<{ ok: true }>('/logout', 'POST'),
   overview: () => request<Overview>('/overview'),
   activity: () => request<Activity>('/activity'),
+  lifetime: () => request<Lifetime>('/activity/lifetime'),
   logs: (after = 0) => request<{ lines: LogLine[]; latest: number }>(`/logs?after=${after}`),
   notices: () => request<{ notices: Notice[]; serverNow: number }>('/notices'),
   createNotice: (n: NoticeInput) => request<{ notices: Notice[]; serverNow: number }>('/notices', 'POST', n),

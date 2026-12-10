@@ -221,6 +221,7 @@
       "apiRequests": "Solicitudes del panel",
       "tracksStarted": "Canciones iniciadas",
       "tracksFailed": "Canciones fallidas",
+      "tracksSkipped": "Canciones saltadas",
       "searches": "Búsquedas",
       "resolves": "Resoluciones de yt-dlp",
       "resolvesCached": "URLs de audio en caché",
@@ -253,7 +254,13 @@
     "showTable": "Ver como tabla",
     "hideTable": "Ocultar tabla",
     "time": "Hora",
-    "refresh": "Actualizar"
+    "refresh": "Actualizar",
+    "lifetime": "Desde siempre",
+    "lifetimeIntro": "Guardado en disco (appdata/logs/panel/stats.db), se mantiene entre reinicios: totales desde el primer día y una barra por día.",
+    "servers": "Servers usados",
+    "since": "Contando desde",
+    "perDayTitle": "Por día (últimos {{days}} días)",
+    "perDay": "{{count}} el {{date}}"
   },
   "logs": {
     "intro": "Registro en vivo del bot: las últimas {{count}} líneas y las nuevas según llegan. Los secretos se ocultan.",

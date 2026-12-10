@@ -5,7 +5,7 @@ import { Columns } from '../components/Chart'
 import { Banner, Button, Card, Spinner } from '../components/ui'
 import { adminApi } from '../lib/api'
 import { useErrorText } from '../lib/errors'
-import type { Activity, ActivityWindow, CounterName, NamedCount, TimingSummary } from '../lib/types'
+import type { Activity, ActivityWindow, CounterName, Lifetime, NamedCount, TimingSummary } from '../lib/types'
 
 const REFRESH_MS = 30_000
 /** Counters with a chart, in this order. */
@@ -18,6 +18,7 @@ const NUMBERS: CounterName[] = [
   'apiRequests',
   'tracksStarted',
   'tracksFailed',
+  'tracksSkipped',
   'searches',
   'resolves',
   'resolvesCached',
@@ -189,25 +190,98 @@ function WindowView({ w, serverNow }: { w: ActivityWindow; serverNow: number }) 
   )
 }
 
+/** Counters with a per-day chart in Lifetime. */
+const LIFETIME_CHARTED: CounterName[] = ['commands', 'apiRequests', 'tracksStarted', 'tracksSkipped', 'tracksFailed', 'errors']
+
+function day(iso: string, locale: string) {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(y!, (m ?? 1) - 1, d ?? 1))
+}
+
+/** Totals since the first start and one bar per day (`/api/activity/lifetime`). */
+function LifetimeView({ l }: { l: Lifetime }) {
+  const { t, i18n } = useTranslation()
+  const locale = i18n.language
+  const [y, m, d] = l.firstChartDay.split('-').map(Number)
+  const dayAt = (i: number) => {
+    const date = new Date(y!, (m ?? 1) - 1, (d ?? 1) + i)
+    return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(date)
+  }
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+        <div className="rounded-xl bg-accent-500/10 px-3 py-2">
+          <div className="truncate text-xs text-muted">{t('activity.servers')}</div>
+          <div className="text-lg font-semibold tabular-nums">{l.servers}</div>
+        </div>
+        <div className="rounded-xl bg-accent-500/10 px-3 py-2">
+          <div className="truncate text-xs text-muted">{t('activity.since')}</div>
+          <div className="truncate text-lg font-semibold">{day(l.firstDay, locale)}</div>
+        </div>
+        {NUMBERS.map((c) => (
+          <div key={c} className="rounded-xl bg-surface-2 px-3 py-2">
+            <div className="truncate text-xs text-muted" title={t(`activity.counters.${c}`)}>
+              {t(`activity.counters.${c}`)}
+            </div>
+            <div className="text-lg font-semibold tabular-nums">{l.totals[c] ?? 0}</div>
+          </div>
+        ))}
+      </div>
+      <Card title={t('activity.perDayTitle', { days: l.days })}>
+        <div className="grid gap-x-6 gap-y-5 md:grid-cols-2">
+          {LIFETIME_CHARTED.map((c) => {
+            const name = t(`activity.counters.${c}`)
+            const values = l.series[c] ?? []
+            return (
+              <div key={c}>
+                <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                  <span className="text-xs font-medium">{name}</span>
+                  <span className="font-mono text-xs text-muted tabular-nums">{values.reduce((a, v) => a + v, 0)}</span>
+                </div>
+                <Columns
+                  values={values}
+                  label={`${name}, ${t('activity.perDayTitle', { days: l.days })}`}
+                  tooltip={(i, v) => `${name}: ${t('activity.perDay', { count: v, date: dayAt(i) })}`}
+                />
+              </div>
+            )
+          })}
+        </div>
+      </Card>
+      <div className="grid gap-4 lg:grid-cols-3">
+        <NamedTable title={t('activity.byCommand')} rows={l.commands} name={(n) => (n === 'other' ? n : `/${n}`)} />
+        <NamedTable
+          title={t('activity.byButton')}
+          rows={l.buttons}
+          name={(n) => t(`activity.buttons.${n}`, { defaultValue: n })}
+        />
+        <NamedTable title={t('activity.byRoute')} rows={l.api} />
+      </div>
+    </div>
+  )
+}
+
 export function ActivityPage() {
   const { t } = useTranslation()
   const errorText = useErrorText()
   const [data, setData] = useState<Activity | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [range, setRange] = useState<'hour' | 'day'>('hour')
+  const [range, setRange] = useState<'hour' | 'day' | 'lifetime'>('hour')
+  const [life, setLife] = useState<Lifetime | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      setData(await adminApi.activity())
+      if (range === 'lifetime') setLife(await adminApi.lifetime())
+      else setData(await adminApi.activity())
       setError(null)
     } catch (e) {
       setError(errorText(e))
     } finally {
       setLoading(false)
     }
-  }, [errorText])
+  }, [errorText, range])
 
   useEffect(() => {
     void load()
@@ -218,9 +292,9 @@ export function ActivityPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 text-sm text-muted">{t('activity.intro')}</p>
+        <p className="min-w-0 flex-1 text-sm text-muted">{range === 'lifetime' ? t('activity.lifetimeIntro') : t('activity.intro')}</p>
         <div className="inline-flex rounded-lg border border-line bg-surface p-0.5" role="tablist">
-          {(['hour', 'day'] as const).map((r) => (
+          {(['hour', 'day', 'lifetime'] as const).map((r) => (
             <button
               key={r}
               type="button"
@@ -229,7 +303,7 @@ export function ActivityPage() {
               onClick={() => setRange(r)}
               className={`h-7 rounded-md px-3 text-xs font-medium transition-colors ${range === r ? 'bg-accent-600 text-white' : 'text-muted hover:text-fg'}`}
             >
-              {r === 'hour' ? t('activity.lastHour') : t('activity.lastDay')}
+              {r === 'hour' ? t('activity.lastHour') : r === 'day' ? t('activity.lastDay') : t('activity.lifetime')}
             </button>
           ))}
         </div>
@@ -238,7 +312,17 @@ export function ActivityPage() {
         </Button>
       </div>
       {error && <Banner tone="error">{error}</Banner>}
-      {!data ? !error && <Spinner /> : <WindowView w={data[range]} serverNow={data.serverNow} />}
+      {range === 'lifetime' ? (
+        !life ? (
+          !error && <Spinner />
+        ) : (
+          <LifetimeView l={life} />
+        )
+      ) : !data ? (
+        !error && <Spinner />
+      ) : (
+        <WindowView w={data[range]} serverNow={data.serverNow} />
+      )}
     </div>
   )
 }

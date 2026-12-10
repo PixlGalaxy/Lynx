@@ -54,12 +54,28 @@ export type CounterName =
   | 'apiRequests'
   | 'tracksStarted'
   | 'tracksFailed'
+  | 'tracksSkipped'
   | 'searches'
   | 'resolves'
   | 'resolvesCached'
   | 'rateLimited'
   | 'warnings'
   | 'errors'
+
+/** Lifetime totals (`GET /api/activity/lifetime`): every day since `firstDay`, bars for the last `days`. */
+export type Lifetime = {
+  firstDay: string
+  firstChartDay: string
+  days: number
+  /** Different servers that ever used the bot. */
+  servers: number
+  totals: Record<CounterName, number>
+  /** One point per day, oldest first, ending today. */
+  series: Record<CounterName, number[]>
+  commands: NamedCount[]
+  buttons: NamedCount[]
+  api: NamedCount[]
+}
 
 export type TimingSummary = { count: number; avgMs: number | null; p95Ms: number | null }
 export type NamedCount = { name: string; count: number }

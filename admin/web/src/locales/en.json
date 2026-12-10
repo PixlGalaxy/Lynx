@@ -221,6 +221,7 @@
       "apiRequests": "Panel requests",
       "tracksStarted": "Tracks started",
       "tracksFailed": "Tracks failed",
+      "tracksSkipped": "Tracks skipped",
       "searches": "Searches",
       "resolves": "yt-dlp resolves",
       "resolvesCached": "Cached stream URLs",
@@ -253,7 +254,13 @@
     "showTable": "Show as table",
     "hideTable": "Hide table",
     "time": "Time",
-    "refresh": "Refresh"
+    "refresh": "Refresh",
+    "lifetime": "Lifetime",
+    "lifetimeIntro": "Saved on disk (appdata/logs/panel/stats.db), kept across restarts: totals since the first day, and one bar per day.",
+    "servers": "Servers used",
+    "since": "Counting since",
+    "perDayTitle": "Per day (last {{days}} days)",
+    "perDay": "{{count}} on {{date}}"
   },
   "logs": {
     "intro": "Live log of the bot, the last {{count}} lines and new ones as they come. Secrets are redacted.",
