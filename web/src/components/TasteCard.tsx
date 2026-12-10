@@ -68,7 +68,19 @@ function useGenreTracks(genre: string | null) {
 
 type GenreState = ReturnType<typeof useGenreTracks>
 
-function SongRow({ track, onRemove }: { track: GenreTrack; onRemove: () => void }) {
+/** One history song with its plays, last play and a remove button that asks first. */
+export function SongRow({
+  track,
+  onRemove,
+  hint,
+  question,
+}: {
+  track: GenreTrack
+  onRemove: () => void
+  /** Tooltip of the remove button (default: the taste drill-down's, which also dislikes). */
+  hint?: string
+  question?: string
+}) {
   const { t, i18n } = useTranslation()
   const [asking, setAsking] = useState(false)
   return (
@@ -85,7 +97,7 @@ function SongRow({ track, onRemove }: { track: GenreTrack; onRemove: () => void 
         </div>
         <IconButton
           label={t('taste.removeLabel', { title: track.title })}
-          title={t('taste.removeHint')}
+          title={hint ?? t('taste.removeHint')}
           aria-expanded={asking}
           onClick={() => setAsking((a) => !a)}
           className={cx('size-7', asking ? 'bg-red-500/10 text-red-600 dark:text-red-400' : 'hover:text-red-600 dark:hover:text-red-400')}
@@ -95,7 +107,7 @@ function SongRow({ track, onRemove }: { track: GenreTrack; onRemove: () => void 
       </div>
       {asking && (
         <div className="mb-2 flex animate-[pop-in_.15s_ease-out] flex-wrap items-center justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2">
-          <p className="min-w-0 flex-1 text-xs font-medium">{t('taste.removeQuestion')}</p>
+          <p className="min-w-0 flex-1 text-xs font-medium">{question ?? t('taste.removeQuestion')}</p>
           <div className="flex shrink-0 gap-2">
             <Button
               variant="danger"

@@ -38,6 +38,7 @@ const PANEL_AREAS: Array<{ id: string; ai?: boolean }> = [
   { id: 'jam' },
   { id: 'lyrics' },
   { id: 'radio', ai: true },
+  { id: 'history', ai: true },
   { id: 'settings' },
   { id: 'privacy' },
   { id: 'language' },

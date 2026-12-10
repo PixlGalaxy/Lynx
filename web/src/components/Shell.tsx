@@ -7,6 +7,7 @@ import { onOpenAccount, onShowInQueue } from '../lib/events'
 import { cx } from '../lib/format'
 import { useLynx } from '../lib/lynx'
 import { HelpScreen } from '../screens/Help'
+import { HistoryScreen } from '../screens/History'
 import { LyricsScreen } from '../screens/Lyrics'
 import { PlayerScreen } from '../screens/Player'
 import { PlaylistsScreen } from '../screens/Playlists'
@@ -18,7 +19,7 @@ import { LynxMark } from './Logo'
 import { NoticeBanner } from './NoticeBanner'
 import { NoVoiceCard } from './NoVoice'
 
-export type TabId = 'player' | 'queue' | 'playlists' | 'lyrics' | 'radio' | 'settings' | 'help'
+export type TabId = 'player' | 'queue' | 'playlists' | 'lyrics' | 'radio' | 'history' | 'settings' | 'help'
 
 const TABS: Array<{ id: TabId }> = [
   { id: 'player' },
@@ -26,6 +27,7 @@ const TABS: Array<{ id: TabId }> = [
   { id: 'playlists' },
   { id: 'lyrics' },
   { id: 'radio' },
+  { id: 'history' },
   { id: 'settings' },
   { id: 'help' },
 ]
@@ -70,7 +72,8 @@ export function Shell({ tab, onTab }: { tab: TabId; onTab: (id: TabId) => void }
   const { state, permissions, aiEnabled, guildName, channelId, channelName: followed } = useLynx()
 
   const tabs = TABS.filter(
-    (x) => (x.id !== 'radio' || aiEnabled) && (x.id !== 'settings' || permissions.isManager),
+    // The history exists only for the AI radio.
+    (x) => ((x.id !== 'radio' && x.id !== 'history') || aiEnabled) && (x.id !== 'settings' || permissions.isManager),
   )
   const active: TabId = tabs.some((x) => x.id === tab) ? tab : 'player'
 
@@ -93,7 +96,7 @@ export function Shell({ tab, onTab }: { tab: TabId; onTab: (id: TabId) => void }
   }, [active])
 
   const channelName = followed ?? state?.channelName ?? null
-  // Not in a voice channel: no player anywhere; Playlists (browsing), Settings and Help stay useful.
+  // Not in a voice channel: no player anywhere; Playlists (browsing), History, Settings and Help stay useful.
   const noVoice = !channelId && (active === 'player' || active === 'queue' || active === 'lyrics' || active === 'radio')
   // On wide screens the queue lives in a right column next to every tab except the queue itself.
   const showSide = active !== 'queue' && !!channelId
@@ -150,6 +153,7 @@ export function Shell({ tab, onTab }: { tab: TabId; onTab: (id: TabId) => void }
           {active === 'playlists' && <PlaylistsScreen />}
           {!noVoice && active === 'lyrics' && <LyricsScreen />}
           {!noVoice && active === 'radio' && <RadioScreen />}
+          {active === 'history' && <HistoryScreen />}
           {active === 'settings' && <SettingsScreen />}
           {active === 'help' && <HelpScreen />}
         </main>

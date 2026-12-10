@@ -16,13 +16,17 @@ use super::{
 };
 use crate::{
     ai::taxonomy,
-    store::{ForgetOutcome, GenreHistoryTrack, GenreWeight, UserPrefs, UserPrefsPatch},
+    store::{ForgetOutcome, GenreHistoryTrack, GenreWeight, HistorySort, UserPrefs, UserPrefsPatch, HISTORY_CAP},
 };
 
 const TOP_GENRES: u32 = 10;
 const TOP_TRACKS: u32 = 10;
 /// Page size of the genre drill-down (default and maximum).
 const GENRE_PAGE: u32 = 50;
+/// Page size of the History tab (default and maximum).
+const HISTORY_PAGE: u32 = 50;
+/// Longest search text of the History tab.
+const HISTORY_SEARCH_MAX: usize = 100;
 
 pub async fn get_prefs(State(st): State<ApiState>, Auth(s): Auth) -> ApiResult<Json<UserPrefs>> {
     let prefs = st
@@ -195,12 +199,90 @@ pub async fn genre_tracks(
     Ok(Json(GenreTracks { tracks, total }))
 }
 
-/// `DELETE /api/me/history/{trackKey}`: drop a song from the caller's history and dislike it, so
-/// their radio never plays it; their taste is recomputed by the background job.
-pub async fn forget_track(State(st): State<ApiState>, Auth(s): Auth, Path(key): Path<String>) -> ApiResult<StatusCode> {
+#[derive(Deserialize)]
+pub struct HistoryQuery {
+    #[serde(default)]
+    limit: Option<u32>,
+    #[serde(default)]
+    offset: Option<u32>,
+    #[serde(default)]
+    sort: HistorySort,
+    /// Title or artist text.
+    #[serde(default)]
+    q: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct HistoryTracks {
+    tracks: Vec<GenreHistoryTrack>,
+    /// Songs that match (the whole history without `q`).
+    total: u32,
+    /// Most songs a history keeps (the least recently played go first beyond it).
+    cap: u32,
+}
+
+/// `GET /api/me/history?sort=recent|plays&q=&limit=&offset=`: the caller's whole history, a page
+/// at a time (History tab).
+pub async fn history(
+    State(st): State<ApiState>,
+    Auth(s): Auth,
+    Params(q): Params<HistoryQuery>,
+) -> ApiResult<Json<HistoryTracks>> {
+    require_history(&st, s.user_id).await?;
+    let search = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if search.is_some_and(|s| s.chars().count() > HISTORY_SEARCH_MAX) {
+        return Err(ApiError::invalid("search is too long"));
+    }
+    let limit = q.limit.unwrap_or(HISTORY_PAGE).clamp(1, HISTORY_PAGE);
+    let (mut tracks, total) = st
+        .app
+        .store
+        .history_page(s.user_id, q.sort, search, limit, q.offset.unwrap_or(0))
+        .await
+        .map_err(|e| ApiError::internal("could not read history", e))?;
+    for t in &mut tracks {
+        t.artwork_url = rewrite_opt(t.artwork_url.take());
+    }
+    Ok(Json(HistoryTracks { tracks, total, cap: HISTORY_CAP }))
+}
+
+#[derive(Deserialize)]
+pub struct ForgetQuery {
+    /// Also dislike it so the radio never picks it (the taste drill-down); the History tab only
+    /// removes it.
+    #[serde(default = "yes")]
+    dislike: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// `DELETE /api/me/history/{trackKey}[?dislike=false]`: drop a song from the caller's history and,
+/// unless `dislike=false`, dislike it so their radio never plays it; their taste is recomputed by
+/// the background job.
+pub async fn forget_track(
+    State(st): State<ApiState>,
+    Auth(s): Auth,
+    Path(key): Path<String>,
+    Params(q): Params<ForgetQuery>,
+) -> ApiResult<StatusCode> {
     require_history(&st, s.user_id).await?;
     if key.is_empty() || key.len() > 2048 {
         return Err(ApiError::invalid("invalid track key"));
+    }
+    if !q.dislike {
+        let removed = st
+            .app
+            .store
+            .remove_history_track(s.user_id, &key)
+            .await
+            .map_err(|e| ApiError::internal("could not update history", e))?;
+        return if removed {
+            Ok(StatusCode::NO_CONTENT)
+        } else {
+            Err(ApiError::not_found("That song is not in your history"))
+        };
     }
     let outcome = st
         .app

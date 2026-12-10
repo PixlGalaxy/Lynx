@@ -1167,7 +1167,8 @@ async function handle(req: IncomingMessage, url: URL, f: Flags, session: string 
   // Same rules as src/api/me.rs: AI on, history on, a known genre.
   const genreMatch = /^\/me\/taste\/genre\/([^/]+)$/.exec(path)
   const forgetMatch = /^\/me\/history\/([^/]+)$/.exec(path)
-  if ((method === 'GET' && genreMatch) || (method === 'DELETE' && forgetMatch)) {
+  const historyList = method === 'GET' && path === '/me/history'
+  if ((method === 'GET' && genreMatch) || (method === 'DELETE' && forgetMatch) || historyList) {
     if (!f.ai) throw new HttpError(404, 'not_found')
     if (!s.prefs.historyEnabled) throw new HttpError(403, 'history_disabled')
   }
@@ -1181,6 +1182,22 @@ async function handle(req: IncomingMessage, url: URL, f: Flags, session: string 
       .sort((a, b) => b.plays - a.plays || b.lastPlayed - a.lastPlayed)
     await delay(150)
     return { tracks: all.slice(offset, offset + limit).map(historyTrack), total: all.length }
+  }
+  if (historyList) {
+    const sort = url.searchParams.get('sort') ?? 'recent'
+    if (sort !== 'recent' && sort !== 'plays') throw new HttpError(400, 'invalid')
+    const needle = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+    if (needle.length > 100) throw new HttpError(400, 'invalid')
+    const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') ?? 50) || 50))
+    const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0) || 0)
+    const all = tasteHistory
+      .map(historyTrack)
+      .filter((t) => !needle || `${t.title} ${t.artists.join(' ')}`.toLowerCase().includes(needle))
+      .sort((a, b) =>
+        sort === 'plays' ? b.plays - a.plays || b.lastPlayed - a.lastPlayed : b.lastPlayed - a.lastPlayed,
+      )
+    await delay(200)
+    return { tracks: all.slice(offset, offset + limit), total: all.length, cap: 2000 }
   }
   if (method === 'DELETE' && forgetMatch) {
     const key = decodeURIComponent(forgetMatch[1]!)

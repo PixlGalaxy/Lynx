@@ -1300,6 +1300,54 @@ async fn seed_taste(h: &Harness) {
 }
 
 #[tokio::test]
+async fn history_tab_lists_searches_and_removes() {
+    let h = harness().await;
+    seed_taste(&h).await;
+    let (ana, _) = h.login("ana", None).await;
+    let (boss, _) = h.login("boss", None).await;
+    let keys = |v: &Value| -> Vec<String> {
+        v["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["key"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let (s, _) = h.call("GET", "/api/me/history", None, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, v) = h.call("GET", "/api/me/history", Some(&ana), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["total"], 4, "every song, not only one genre");
+    assert_eq!(v["cap"], 2000);
+    assert_eq!(keys(&v), ["j", "b", "a", "url:https://example.com/x/y?z=1"], "recent first");
+    assert!(v["tracks"][2]["artworkUrl"].as_str().unwrap().starts_with("/backend/img?url="));
+    let (_, v) = h.call("GET", "/api/me/history?sort=plays&limit=1", Some(&ana), None).await;
+    assert_eq!((keys(&v), v["total"].clone()), (vec!["a".to_owned()], json!(4)));
+    let (_, v) = h.call("GET", "/api/me/history?limit=1&offset=1", Some(&ana), None).await;
+    assert_eq!(keys(&v), ["b"]);
+    let (_, v) = h.call("GET", "/api/me/history?q=song%20j", Some(&ana), None).await;
+    assert_eq!((keys(&v), v["total"].clone()), (vec!["j".to_owned()], json!(1)));
+    let (s, _) = h.call("GET", "/api/me/history?sort=random", Some(&ana), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let long = "x".repeat(101);
+    let (s, v) = h.call("GET", &format!("/api/me/history?q={long}"), Some(&ana), None).await;
+    assert_eq!((s, code(&v)), (StatusCode::BAD_REQUEST, "invalid"));
+    let (_, v) = h.call("GET", "/api/me/history", Some(&boss), None).await;
+    assert_eq!(v["total"], 1, "only the caller's history");
+
+    // Remove only: gone from the history, no dislike.
+    let (s, v) = h.call("DELETE", "/api/me/history/b?dislike=false", Some(&ana), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    let (_, v) = h.call("GET", "/api/me/history", Some(&ana), None).await;
+    assert_eq!(v["total"], 3);
+    let store = h.state.app.store.clone();
+    assert!(store.get_feedback(ANA, &crate::store::test_util::track("b")).await.unwrap().is_none());
+    let (s, v) = h.call("DELETE", "/api/me/history/b?dislike=false", Some(&ana), None).await;
+    assert_eq!((s, code(&v)), (StatusCode::NOT_FOUND, "not_found"));
+}
+
+#[tokio::test]
 async fn taste_genre_tracks_and_forgetting_a_song() {
     let h = harness().await;
     seed_taste(&h).await;

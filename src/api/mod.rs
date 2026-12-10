@@ -229,6 +229,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/me/prefs", get(me::get_prefs).put(me::put_prefs))
         .route("/api/me/taste", get(me::taste))
         .route("/api/me/taste/genre/{genre}", get(me::genre_tracks))
+        .route("/api/me/history", get(me::history))
         .route("/api/me/history/{track_key}", delete(me::forget_track))
         .route("/api/me/data", delete(me::delete_data))
         .route("/api/me/channel", get(follow::me_channel))

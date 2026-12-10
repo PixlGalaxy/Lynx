@@ -82,6 +82,7 @@
     "playlists": "Playlists",
     "lyrics": "Lyrics",
     "radio": "Radio",
+    "history": "History",
     "settings": "Settings",
     "help": "Help"
   },
@@ -413,6 +414,25 @@
     "historyOff": "Your listening history is off, so there is no taste to show. Turn it on in Account > Privacy.",
     "openPrivacy": "Open Account"
   },
+  "history": {
+    "title": "Your history",
+    "description": "Every song Lynx saved from what you played. Nobody else can see it.",
+    "search": "Search by song or artist",
+    "clearSearch": "Clear search",
+    "sort": "Order",
+    "recent": "Recent",
+    "plays": "Most played",
+    "count_one": "{{count}} of {{cap}} songs saved. At the limit, the ones you haven't played for the longest are removed.",
+    "count_other": "{{count}} of {{cap}} songs saved. At the limit, the ones you haven't played for the longest are removed.",
+    "matches_one": "{{count}} song matches.",
+    "matches_other": "{{count}} songs match.",
+    "noMatch": "No song in your history matches “{{search}}”.",
+    "empty": "Your history is empty. The songs you play will show up here.",
+    "removeHint": "Remove it from your history: it stops counting for your taste. If you play it again, it comes back.",
+    "removeQuestion": "Remove this song from your history?",
+    "removed": "{{title}} was removed from your history.",
+    "off": "Your listening history is off, so Lynx doesn't save your songs. Turn it on in Account > Privacy."
+  },
   "help": {
     "title": "Help",
     "subtitle": "How the panel works, every command and who can do what.",
@@ -438,6 +458,10 @@
       "radio": {
         "title": "Radio",
         "body": "Starts an endless mix from your history, your likes and similar listeners. You can add a short prompt such as \"calm music to study\". While it picks songs, the queue shows each step and you can cancel it. At the bottom, Your taste shows your top genres: click one to see its songs and remove the ones you do not want on your radio."
+      },
+      "history": {
+        "title": "History",
+        "body": "Every song Lynx saved from what you played (up to 2000), newest or most played first, with a search. Removing one takes it out of your history and it stops counting for your taste; if you play it again, it comes back. Works even when you're not in a voice channel."
       },
       "settings": {
         "title": "Settings",
@@ -841,6 +865,10 @@
         "body": "Your top genres and most played songs, built from your listening history and your likes. Only you can see it. Removing a song here deletes it from your history and counts as a Dislike, so the radio won't play it for you again; your taste is updated in the background.",
         "example": "You remove a song you played a lot for a party. It leaves Most played, and your radio stops picking it."
       }
+    },
+    "history": {
+      "body": "Every song Lynx saved from what you played, for your radio and your taste. Nobody else can see it. More songs load as you scroll. Removing one only takes it out of your history (it is not a dislike); if you play it again, it comes back. At the limit, the ones you haven't played for the longest are removed on their own.",
+      "example": "You find a song you played by mistake and remove it so it doesn't shape your radio."
     },
     "account": {
       "privacy": {

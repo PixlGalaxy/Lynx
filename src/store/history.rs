@@ -42,6 +42,41 @@ pub struct GenreHistoryTrack {
 /// key, title, artists JSON, thumbnail, url, plays, last played.
 type GenreTrackRow = (String, String, String, Option<String>, String, u32, i64);
 
+/// Order of the History tab.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HistorySort {
+    /// Last played first.
+    #[default]
+    Recent,
+    /// Most played first.
+    Plays,
+}
+
+fn history_track((key, title, artists, artwork_url, url, plays, last_played): GenreTrackRow) -> GenreHistoryTrack {
+    GenreHistoryTrack {
+        key,
+        title,
+        artists: serde_json::from_str(&artists).unwrap_or_default(),
+        artwork_url: artwork_url.filter(|u| !u.is_empty()),
+        url,
+        plays,
+        last_played,
+    }
+}
+
+/// `s` for a `LIKE ... ESCAPE '\'` pattern: `%`, `_` and `\` match themselves.
+fn like_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// What `forget_history_track` changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForgetOutcome {
@@ -197,21 +232,7 @@ impl Store {
         .bind(offset)
         .fetch_all(self.pool())
         .await?;
-        let tracks = rows
-            .into_iter()
-            .map(
-                |(key, title, artists, artwork_url, url, plays, last_played)| GenreHistoryTrack {
-                    key,
-                    title,
-                    artists: serde_json::from_str(&artists).unwrap_or_default(),
-                    artwork_url: artwork_url.filter(|u| !u.is_empty()),
-                    url,
-                    plays,
-                    last_played,
-                },
-            )
-            .collect();
-        Ok((tracks, total))
+        Ok((rows.into_iter().map(history_track).collect(), total))
     }
 
     /// Remove one track (by catalog key) from a user's history and dislike it, so the radio never
@@ -243,6 +264,71 @@ impl Store {
         bump_taste_version(&mut tx, uid).await?;
         tx.commit().await?;
         Ok(ForgetOutcome::Forgotten)
+    }
+
+    /// One page of a user's whole history (panel History tab) plus the total that matches. `search`
+    /// filters by title or artist (case-insensitive for ASCII, a plain substring otherwise).
+    pub async fn history_page(
+        &self,
+        user_id: u64,
+        sort: HistorySort,
+        search: Option<&str>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<(Vec<GenreHistoryTrack>, u32)> {
+        let uid = sf(user_id);
+        let pattern = match search.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(s) => format!("%{}%", like_escape(s)),
+            None => "%".to_owned(),
+        };
+        let filter = "h.user_id = ?1 AND (t.title LIKE ?2 ESCAPE '\\' OR t.artists LIKE ?2 ESCAPE '\\')";
+        let (total,): (u32,) = sqlx::query_as(&format!(
+            "SELECT COUNT(*) FROM user_history h JOIN tracks t ON t.id = h.track_id WHERE {filter}"
+        ))
+        .bind(uid)
+        .bind(&pattern)
+        .fetch_one(self.pool())
+        .await?;
+        if limit == 0 || offset >= total {
+            return Ok((Vec::new(), total));
+        }
+        let order = match sort {
+            HistorySort::Recent => "h.last_played DESC, t.id",
+            HistorySort::Plays => "h.play_count DESC, h.last_played DESC, t.id",
+        };
+        let rows: Vec<GenreTrackRow> = sqlx::query_as(&format!(
+            "SELECT t.key, t.title, t.artists, json_extract(t.info, '$.thumbnail'), t.url, h.play_count, \
+             h.last_played FROM user_history h JOIN tracks t ON t.id = h.track_id WHERE {filter} \
+             ORDER BY {order} LIMIT ?3 OFFSET ?4"
+        ))
+        .bind(uid)
+        .bind(&pattern)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(self.pool())
+        .await?;
+        Ok((rows.into_iter().map(history_track).collect(), total))
+    }
+
+    /// Remove one track (by catalog key) from a user's history only (no dislike: the radio may still
+    /// pick it), then mark their taste stale. False when it was not in their history.
+    pub async fn remove_history_track(&self, user_id: u64, key: &str) -> Result<bool> {
+        let uid = sf(user_id);
+        let mut tx = self.begin_write().await?;
+        let removed: Option<(i64,)> = sqlx::query_as(
+            "DELETE FROM user_history WHERE user_id = ?1 AND track_id = (SELECT id FROM tracks WHERE key = ?2) \
+             RETURNING track_id",
+        )
+        .bind(uid)
+        .bind(key)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if removed.is_none() {
+            return Ok(false);
+        }
+        bump_taste_version(&mut tx, uid).await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// History entries with catalog data, most played first (favorites / taste inputs).
@@ -476,6 +562,66 @@ mod tests {
 
         let top = store.top_tracks(1, 1).await.unwrap();
         assert_eq!(top[0].artwork_url.as_deref(), Some("https://i.ytimg.com/vi/a/hq.jpg"));
+    }
+
+    #[tokio::test]
+    async fn history_page_sorts_searches_and_pages() {
+        let store = Store::open_in_memory().await.unwrap();
+        // a: 3 plays (old), b: 1 play (newest), c: 2 plays, "50%_off": a title with LIKE wildcards.
+        for at in [1, 2, 3] {
+            store.record_play_at(1, &track("a"), at).await.unwrap();
+        }
+        store.record_play_at(1, &track("b"), 50).await.unwrap();
+        store.record_play_at(1, &track("c"), 10).await.unwrap();
+        store.record_play_at(1, &track("c"), 11).await.unwrap();
+        let mut odd = track("odd");
+        odd.title = "50%_off".into();
+        store.record_play_at(1, &odd, 5).await.unwrap();
+        store.record_play_at(2, &track("z"), 60).await.unwrap();
+        let keys = |v: &[GenreHistoryTrack]| v.iter().map(|x| x.key.clone()).collect::<Vec<_>>();
+
+        let (recent, total) = store.history_page(1, HistorySort::Recent, None, 50, 0).await.unwrap();
+        assert_eq!(total, 4, "only the caller's songs");
+        assert_eq!(keys(&recent), ["b", "c", "odd", "a"]);
+        let (plays, _) = store.history_page(1, HistorySort::Plays, None, 50, 0).await.unwrap();
+        assert_eq!(keys(&plays), ["a", "c", "b", "odd"]);
+
+        let (page, total) = store.history_page(1, HistorySort::Recent, None, 2, 2).await.unwrap();
+        assert_eq!((keys(&page), total), (vec!["odd".to_owned(), "a".to_owned()], 4));
+        let (past, total) = store.history_page(1, HistorySort::Recent, None, 2, 9).await.unwrap();
+        assert!(past.is_empty());
+        assert_eq!(total, 4);
+
+        // Title or artist, case-insensitive; wildcards match themselves.
+        let (hit, total) = store.history_page(1, HistorySort::Recent, Some("SONG c"), 50, 0).await.unwrap();
+        assert_eq!((keys(&hit), total), (vec!["c".to_owned()], 1));
+        let (hit, _) = store.history_page(1, HistorySort::Recent, Some("artist b"), 50, 0).await.unwrap();
+        assert_eq!(keys(&hit), ["b"]);
+        let (hit, _) = store.history_page(1, HistorySort::Recent, Some("%_"), 50, 0).await.unwrap();
+        assert_eq!(keys(&hit), ["odd"]);
+        let (all, total) = store.history_page(1, HistorySort::Recent, Some("  "), 50, 0).await.unwrap();
+        assert_eq!((all.len(), total), (4, 4), "blank search: everything");
+        assert_eq!(store.history_page(1, HistorySort::Recent, Some("z"), 50, 0).await.unwrap().1, 0);
+    }
+
+    #[tokio::test]
+    async fn remove_history_track_does_not_dislike() {
+        let store = Store::open_in_memory().await.unwrap();
+        store.record_play(1, &track("a")).await.unwrap();
+        store.record_play(2, &track("a")).await.unwrap();
+        store.set_feedback(1, &track("a"), Some(Feedback::Like)).await.unwrap();
+        for s in store.stale_tastes(10).await.unwrap() {
+            store.put_taste(s.user_id, &Default::default(), s.version).await.unwrap();
+        }
+
+        assert!(store.remove_history_track(1, "a").await.unwrap());
+        assert_eq!(store.history_len(1).await.unwrap(), 0);
+        assert_eq!(store.get_feedback(1, &track("a")).await.unwrap(), Some(Feedback::Like), "vote kept");
+        let stale = store.stale_tastes(10).await.unwrap();
+        assert_eq!(stale.iter().map(|s| s.user_id).collect::<Vec<_>>(), [1]);
+        assert_eq!(store.history_len(2).await.unwrap(), 1, "other users untouched");
+        assert!(!store.remove_history_track(1, "a").await.unwrap(), "already gone");
+        assert!(!store.remove_history_track(1, "nope").await.unwrap());
     }
 
     #[tokio::test]

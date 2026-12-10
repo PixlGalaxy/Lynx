@@ -82,6 +82,7 @@
     "playlists": "Playlists",
     "lyrics": "Letra",
     "radio": "Radio",
+    "history": "Historial",
     "settings": "Ajustes",
     "help": "Ayuda"
   },
@@ -413,6 +414,25 @@
     "historyOff": "Tu historial de escucha está desactivado, así que no hay gustos que mostrar. Actívalo en Cuenta > Privacidad.",
     "openPrivacy": "Abrir cuenta"
   },
+  "history": {
+    "title": "Tu historial",
+    "description": "Todas las canciones que Lynx guardó de lo que pusiste. Solo tú puedes verlo.",
+    "search": "Buscar por canción o artista",
+    "clearSearch": "Borrar búsqueda",
+    "sort": "Orden",
+    "recent": "Recientes",
+    "plays": "Más escuchadas",
+    "count_one": "{{count}} de {{cap}} canciones guardadas. Al llegar al límite se borran las que hace más tiempo no suenan.",
+    "count_other": "{{count}} de {{cap}} canciones guardadas. Al llegar al límite se borran las que hace más tiempo no suenan.",
+    "matches_one": "{{count}} canción coincide.",
+    "matches_other": "{{count}} canciones coinciden.",
+    "noMatch": "Ninguna canción de tu historial coincide con «{{search}}».",
+    "empty": "Tu historial está vacío. Las canciones que pongas aparecerán aquí.",
+    "removeHint": "Quitarla de tu historial: deja de contar para tus gustos. Si la vuelves a poner, regresa.",
+    "removeQuestion": "¿Quitar esta canción de tu historial?",
+    "removed": "{{title}} se quitó de tu historial.",
+    "off": "Tu historial de escucha está desactivado, así que Lynx no guarda tus canciones. Actívalo en Cuenta > Privacidad."
+  },
   "help": {
     "title": "Ayuda",
     "subtitle": "Cómo funciona el panel, todos los comandos y quién puede hacer qué.",
@@ -438,6 +458,10 @@
       "radio": {
         "title": "Radio",
         "body": "Empieza una mezcla sin fin a partir de tu historial, tus Me gusta y gente con gustos parecidos. Puedes agregar un texto corto, como \"música tranquila para estudiar\". Mientras elige canciones, la cola muestra cada paso y puedes cancelarlo. Al final, Tus gustos muestra tus géneros principales: presiona uno para ver sus canciones y quitar las que no quieras en tu radio."
+      },
+      "history": {
+        "title": "Historial",
+        "body": "Todas las canciones que Lynx guardó de lo que pusiste (hasta 2000), de las más recientes o las más escuchadas, con un buscador. Quitar una la saca de tu historial y deja de contar para tus gustos; si la vuelves a poner, regresa. Funciona aunque no estés en un canal de voz."
       },
       "settings": {
         "title": "Ajustes",
@@ -841,6 +865,10 @@
         "body": "Tus géneros principales y tus canciones más escuchadas, a partir de tu historial y de tus Me gusta. Solo tú puedes verlo. Quitar una canción aquí la borra de tu historial y cuenta como un No me gusta, así que la radio no te la vuelve a poner; tus gustos se actualizan en segundo plano.",
         "example": "Quitas una canción que pusiste mucho para una fiesta. Sale de Más escuchadas y tu radio deja de elegirla."
       }
+    },
+    "history": {
+      "body": "Todas las canciones que Lynx guardó de lo que pusiste, para tu radio y tus gustos. Solo tú puedes verlo. Se cargan de a poco mientras bajas. Quitar una solo la saca de tu historial (no cuenta como No me gusta); si la vuelves a poner, regresa. Cuando llegas al límite, se borran solas las que hace más tiempo no suenan.",
+      "example": "Buscas una canción que pusiste por error y la quitas para que no influya en tu radio."
     },
     "account": {
       "privacy": {
