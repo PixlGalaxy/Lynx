@@ -375,6 +375,30 @@ html {
   touch-action: manipulation;
 }
 
+/*
+ * Safe areas of Discord's mobile apps (notch, home indicator, rounded corners): Discord's own
+ * variables first, the WebView's env() values as the fallback (Discord docs, "Mobile Safe Areas").
+ * Neither is set on desktop, so everything that uses them is unchanged there.
+ */
+:root {
+  --sait: var(--discord-safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --saib: var(--discord-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --sail: var(--discord-safe-area-inset-left, env(safe-area-inset-left, 0px));
+  --sair: var(--discord-safe-area-inset-right, env(safe-area-inset-right, 0px));
+}
+
+/* Touch screens: small controls get an invisible hit area around them (about 44px), same look. */
+@media (pointer: coarse) {
+  .touch-hit:not(.absolute):not(.fixed):not(.sticky) {
+    position: relative;
+  }
+  .touch-hit::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+}
+
 /* iOS zooms into inputs < 16px; Discord mobile is a WebView too */
 @media (hover: none) and (pointer: coarse) {
   input:not([type='checkbox']):not([type='radio']):not([type='range']),

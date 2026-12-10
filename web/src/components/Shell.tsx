@@ -102,8 +102,9 @@ export function Shell({ tab, onTab }: { tab: TabId; onTab: (id: TabId) => void }
   const showSide = active !== 'queue' && !!channelId
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-30 border-b border-line bg-surface/80 backdrop-blur-md">
+    // Safe areas are 0 on desktop; on phones they keep the panel clear of the notch and home bar.
+    <div className="flex min-h-screen flex-col pr-[var(--sair)] pb-[var(--saib)] pl-[var(--sail)]">
+      <header className="sticky top-0 z-30 border-b border-line bg-surface/80 pt-[var(--sait)] backdrop-blur-md">
         <div className="mx-auto flex h-12 max-w-6xl items-center gap-2 px-3 sm:px-4">
           <LynxMark className="size-7 text-fg" />
           <h1 className="text-base font-semibold tracking-tight">Lynx</h1>
@@ -159,7 +160,7 @@ export function Shell({ tab, onTab }: { tab: TabId; onTab: (id: TabId) => void }
         </main>
         {showSide && (
           <aside className="hidden w-96 shrink-0 lg:block">
-            <div className="sticky top-[7.25rem]">
+            <div className="sticky top-[calc(7.25rem+var(--sait))]">
               <UpNextPanel />
             </div>
           </aside>

@@ -341,7 +341,7 @@ export function AccountPanel({ onClose }: { onClose: () => void }) {
         role="dialog"
         aria-modal="true"
         aria-label={t('account.title')}
-        className="absolute inset-x-0 bottom-0 flex max-h-[92vh] animate-[pop-in_.18s_ease-out] flex-col overflow-hidden rounded-t-2xl border border-line bg-surface shadow-2xl outline-none sm:inset-x-auto sm:top-14 sm:right-4 sm:bottom-auto sm:max-h-[calc(100vh-4.5rem)] sm:w-[420px] sm:rounded-2xl"
+        className="absolute inset-x-0 bottom-0 flex max-h-[calc(92vh-var(--sait))] animate-[pop-in_.18s_ease-out] flex-col overflow-hidden rounded-t-2xl pb-[var(--saib)] border border-line bg-surface shadow-2xl outline-none sm:inset-x-auto sm:top-[calc(3.5rem+var(--sait))] sm:right-[calc(1rem+var(--sair))] sm:bottom-auto sm:max-h-[calc(100vh-4.5rem)] sm:w-[420px] sm:rounded-2xl"
       >
         <div className="flex items-center gap-3 px-4 py-4">
           <UserAvatar user={user} className="size-12 text-lg" />

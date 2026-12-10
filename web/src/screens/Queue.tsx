@@ -64,7 +64,7 @@ function Row({
           {...attributes}
           {...listeners}
           aria-label={t('queue.dragHandle', { title: track.title })}
-          className="-ml-1 inline-flex h-8 w-5 shrink-0 cursor-grab touch-none items-center justify-center text-muted hover:text-fg active:cursor-grabbing"
+          className="touch-hit -ml-1 inline-flex h-8 w-5 shrink-0 cursor-grab touch-none items-center justify-center text-muted hover:text-fg active:cursor-grabbing"
         >
           <GripVertical size={14} />
         </button>

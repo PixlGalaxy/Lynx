@@ -42,7 +42,7 @@ export function Button({
     <button
       type="button"
       disabled={disabled || loading}
-      className={`inline-flex shrink-0 items-center justify-center rounded-lg font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:pointer-events-none disabled:opacity-50 ${VARIANTS[variant]} ${SIZES[size]} ${className}`}
+      className={`touch-hit inline-flex shrink-0 items-center justify-center rounded-lg font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:pointer-events-none disabled:opacity-50 ${VARIANTS[variant]} ${SIZES[size]} ${className}`}
       {...props}
     >
       {loading ? <LoaderCircle size={14} className="animate-spin" /> : icon}
@@ -65,7 +65,7 @@ export function IconButton({
       title={label}
       aria-pressed={active}
       className={cx(
-        'inline-flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-accent-500 disabled:pointer-events-none disabled:opacity-40',
+        'touch-hit inline-flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-accent-500 disabled:pointer-events-none disabled:opacity-40',
         active ? 'bg-accent-500/10 text-accent-600 dark:text-accent-400' : 'text-muted hover:bg-surface-2 hover:text-fg',
         className,
       )}
@@ -96,7 +96,7 @@ export function Toggle({
       title={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500 disabled:opacity-50 ${checked ? 'bg-accent-600' : 'bg-line'}`}
+      className={`touch-hit relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500 disabled:opacity-50 ${checked ? 'bg-accent-600' : 'bg-line'}`}
     >
       <span
         className={`size-4 rounded-full bg-white shadow-sm transition-transform ${checked ? 'translate-x-[18px]' : 'translate-x-0.5'}`}
@@ -408,7 +408,7 @@ export function Segmented<T extends string>({
           disabled={disabled}
           onClick={() => onChange(o.value)}
           className={cx(
-            'h-7 rounded-md px-2.5 text-xs font-medium transition-colors disabled:opacity-50',
+            'touch-hit h-7 rounded-md px-2.5 text-xs font-medium transition-colors disabled:opacity-50',
             value === o.value ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg',
           )}
         >

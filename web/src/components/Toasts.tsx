@@ -43,7 +43,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <ToastContext.Provider value={value}>
         {children}
         {last && (
-          <div className="pointer-events-none fixed inset-x-1.5 top-1.5 z-[60]">
+          <div className="pointer-events-none fixed inset-x-1.5 top-[calc(0.375rem+var(--sait))] z-[60]">
             <div
               key={last.id}
               role="status"
@@ -69,7 +69,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="pointer-events-none fixed right-3 bottom-3 left-3 z-[60] flex flex-col items-end gap-2 sm:left-auto sm:w-[380px]">
+      <div className="pointer-events-none fixed right-[calc(0.75rem+var(--sair))] bottom-[calc(0.75rem+var(--saib))] left-[calc(0.75rem+var(--sail))] z-[60] flex flex-col items-end gap-2 sm:left-auto sm:w-[380px]">
         {toasts.map(({ id, tone, message }) => {
           const { icon: Icon, cls } = TONES[tone]
           return (

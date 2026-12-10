@@ -15,9 +15,13 @@ export function layoutFromSdk(value: number): LayoutMode | null {
   return null
 }
 
-/** Below this the full shell can't fit, whatever the SDK says (also covers clients without the event). */
+/**
+ * Below this the full shell can't fit, whatever the SDK says (also covers clients without the event).
+ * The width stays under the narrowest phones (320px) so a phone in portrait gets the full panel;
+ * Discord's desktop picture-in-picture window is caught by its height.
+ */
 const COMPACT_MAX_HEIGHT = 260
-const COMPACT_MAX_WIDTH = 360
+const COMPACT_MAX_WIDTH = 300
 
 let sdkMode: LayoutMode | null = null
 const listeners = new Set<() => void>()
