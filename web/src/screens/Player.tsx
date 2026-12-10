@@ -1,4 +1,6 @@
 import {
+  Check,
+  CircleHelp,
   ListMusic,
   Music,
   Pause,
@@ -12,6 +14,7 @@ import {
   ThumbsDown,
   ThumbsUp,
   Timer,
+  X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -29,7 +32,7 @@ import { cx, fmtTime } from '../lib/format'
 import { localAnchor, useNow, usePosition } from '../lib/live'
 import { useLynx } from '../lib/lynx'
 import { holdVerdict, lockedBy, releasedByTimeout } from '../lib/sync'
-import type { Feedback, LoopMode, PlayerState, Track } from '../lib/types'
+import type { ClosestMatch, Feedback, LoopMode, PlayerState, Track } from '../lib/types'
 
 const ORIGIN_LABEL: Record<Track['origin'], string> = {
   youtube: 'YouTube',
@@ -235,6 +238,55 @@ function FeedbackButtons({ track }: { track: Track }) {
         </Button>
       </span>
       <InfoPopover k="info.player.feedback" label={`${t('player.like')} / ${t('player.dislike')}`} />
+    </div>
+  )
+}
+
+/** The song plays as the closest match found: listeners say whether it is the right one. */
+function ClosestMatchRow({ track, match }: { track: Track; match: ClosestMatch }) {
+  const { t } = useTranslation()
+  const { channelId, run, setState } = useLynx()
+  const vote = (correct: boolean) => {
+    if (!channelId) return
+    setState((s) =>
+      s?.current?.uid === track.uid && s.closestMatch ? { ...s, closestMatch: { ...s.closestMatch, verdict: correct } } : s,
+    )
+    void run(() => api.matchVerdict(channelId, track.uid, correct))
+  }
+  const right = match.verdict === true
+  const wrong = match.verdict === false
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-t border-line bg-amber-500/5 px-4 py-3 sm:px-5">
+      <CircleHelp size={16} className="shrink-0 text-amber-600 dark:text-amber-400" />
+      <p className="min-w-0 flex-1 basis-64 text-xs">
+        <span className="font-medium">{t('player.closest.title')}</span>{' '}
+        <span className="text-muted">{t('player.closest.body', { title: match.title })}</span>
+        {match.verdict !== null && (
+          <span className="mt-0.5 block text-muted">{right ? t('player.closest.thanksRight') : t('player.closest.thanksWrong')}</span>
+        )}
+      </p>
+      {match.canVote && (
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            size="xs"
+            aria-pressed={right}
+            icon={<Check size={14} />}
+            onClick={() => vote(true)}
+            className={cx(right && '!border-emerald-500/60 !bg-emerald-500/15 !text-emerald-700 dark:!text-emerald-300')}
+          >
+            {t('player.closest.right')}
+          </Button>
+          <Button
+            size="xs"
+            aria-pressed={wrong}
+            icon={<X size={14} />}
+            onClick={() => vote(false)}
+            className={cx(wrong && '!border-red-500/50 !bg-red-500/12 !text-red-600 dark:!text-red-400')}
+          >
+            {t('player.closest.wrong')}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }
@@ -469,6 +521,7 @@ export function PlayerScreen({ onOpenQueue }: { onOpenQueue: () => void }) {
             )}
           </div>
         )}
+        {state.closestMatch && <ClosestMatchRow track={track} match={state.closestMatch} />}
         {state.skipVotes && (
           <div className="border-t border-line px-4 py-3 sm:px-5">
             <SkipVotes votes={state.skipVotes} />

@@ -53,6 +53,8 @@ type Flags = {
   emptyChannel: boolean
   lyrics: 'synced' | 'plain' | 'none'
   vote: boolean
+  /** `?closest=1`: the current song plays as a closest match (right / wrong song buttons). */
+  closest: boolean
   voice: string | null
   jam: 'host' | 'member' | null
   aiTrack: boolean
@@ -72,6 +74,7 @@ function parseFlags(search: string): Flags {
     emptyChannel: p.get('empty_channel') === '1',
     lyrics: lyrics === 'plain' || lyrics === 'none' ? lyrics : 'synced',
     vote: p.get('vote') === '1',
+    closest: p.get('closest') === '1',
     voice: p.get('voice') === 'none' ? null : (p.get('voice') ?? '100'),
     jam: p.get('jam') === 'host' || p.get('jam') === 'member' ? (p.get('jam') as 'host' | 'member') : null,
     aiTrack: p.get('ai_track') === '1',
@@ -267,6 +270,9 @@ for (let i = 13; i < 18; i++) s.history.unshift(makeTrack(CATALOG[i]!, USERS[(i 
 // Listening history behind the taste card: every catalog song, a few played a lot.
 type HistoryRow = { key: string; index: number; plays: number; lastPlayed: number }
 const nowSecs = Math.floor(Date.now() / 1000)
+/** The vote on the mock closest match (`?closest=1`). */
+let closestVerdict: boolean | null = null
+
 let tasteHistory: HistoryRow[] = CATALOG.map((_, index) => ({
   key: `mock${index}`,
   index,
@@ -337,6 +343,9 @@ function snapshot(f: Flags): PlayerState | null {
     volume: s.volume,
     ai: f.ai ? (f.radio ? mockRadio(f) : s.ai) : null,
     skipVotes: f.vote ? { current: 2, required: 4 } : null,
+    closestMatch: f.closest
+      ? { title: 'Jorge correa - Carmelina', durationMs: 248_000, canVote: true, verdict: closestVerdict }
+      : null,
     voteSkipEnabled: s.settings.voteSkip.enabled,
     version: ++mockVersion,
     jam: jamView(f),
@@ -980,6 +989,10 @@ async function handle(req: IncomingMessage, url: URL, f: Flags, session: string 
     case 'POST /queue/clear':
       requireControl(f)
       s.upcoming = []
+      return changed()
+    case 'POST /tracks/match-verdict':
+      if (!f.closest || !s.current || s.current.uid !== body.uid) throw new HttpError(404, 'not_found')
+      closestVerdict = body.correct === true
       return changed()
     case 'POST /tracks/feedback':
       if (s.current && s.current.uid === body.uid) {

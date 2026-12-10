@@ -176,6 +176,9 @@ export const api = {
   clear: (channelId: string) => request<void>('/queue/clear', 'POST', { channelId }),
   feedback: (channelId: string, uid: string, value: Feedback | null) =>
     request<void>('/tracks/feedback', 'POST', { channelId, uid, value }),
+  /** Is the playing closest match the right song? The last vote decides, for every server. */
+  matchVerdict: (channelId: string, uid: string, correct: boolean) =>
+    request<void>('/tracks/match-verdict', 'POST', { channelId, uid, correct }),
 
   // Saved playlists (per user)
   playlists: () => request<SavedPlaylists>('/playlists'),

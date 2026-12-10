@@ -130,7 +130,15 @@
     "genres": "Géneros",
     "stop": "Parar",
     "stopQuestion": "¿Parar y borrar la cola?",
-    "requestedByAi": "Pedida por {{name}} · Elegida por la IA"
+    "requestedByAi": "Pedida por {{name}} · Elegida por la IA",
+    "closest": {
+      "title": "No estamos seguros de que sea la canción que pediste.",
+      "body": "No se encontró la versión exacta, así que suena la más parecida: {{title}}.",
+      "right": "Es la correcta",
+      "wrong": "No es esta",
+      "thanksRight": "¡Gracias! La próxima vez suena como la correcta, para todos.",
+      "thanksWrong": "¡Gracias! La próxima vez Lynx busca otra versión."
+    }
   },
   "pip": {
     "label": "Lynx, reproductor compacto",

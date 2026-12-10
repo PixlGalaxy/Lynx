@@ -130,7 +130,15 @@
     "genres": "Genres",
     "stop": "Stop",
     "stopQuestion": "Stop and clear the queue?",
-    "requestedByAi": "Requested by {{name}} · Selected by AI"
+    "requestedByAi": "Requested by {{name}} · Selected by AI",
+    "closest": {
+      "title": "Not sure this is the song you asked for.",
+      "body": "The exact version wasn't found, so the closest one plays: {{title}}.",
+      "right": "Right song",
+      "wrong": "Wrong song",
+      "thanksRight": "Thanks! Next time it plays as the right song, for everyone.",
+      "thanksWrong": "Thanks! Next time Lynx looks for another version."
+    }
   },
   "pip": {
     "label": "Lynx, compact player",

@@ -127,6 +127,8 @@ export type PlayerState = {
   volume: number
   ai: AiState | null
   skipVotes: { current: number; required: number } | null
+  /** The current track is the closest match found for a Spotify / Apple Music song, not the exact one. */
+  closestMatch?: ClosestMatch | null
   voteSkipEnabled?: boolean
   /** The jam this channel is in, as the viewer sees it. */
   jam?: Jam | null
@@ -336,3 +338,13 @@ export type ServerMessage =
   | { type: 'notices'; notices: PublicNotice[]; maintenance: boolean }
   /** The seek-bar hold changed; `denied`: the answer to this panel's refused `seek_hold`. */
   | { type: 'seek_hold'; holder: SeekHold['holder']; until: number | null; denied?: boolean }
+
+/** What plays instead of a song whose exact recording was not found; listeners say if it is right. */
+export type ClosestMatch = {
+  /** The upload's own title. */
+  title: string
+  durationMs: number | null
+  canVote: boolean
+  /** The vote given while it plays: true = the right song. */
+  verdict: boolean | null
+}
