@@ -46,6 +46,10 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 /// The URL may not be requested before `available_at`; a download waits at most this long for it.
 const MAX_AVAILABILITY_WAIT: Duration = Duration::from_secs(20);
 const EXT: &str = "bin";
+/// Bytes per range request of a download. YouTube sends a range of more than ~10 MiB at playback
+/// pace (~32 KB/s, measured), so the first 20 minutes of a long track (~24 MB) would take ages in
+/// one request; up to 10 MiB comes at full speed.
+const RANGE_PIECE: u64 = 8 * 1024 * 1024;
 
 /// One exact encode of a track.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -279,7 +283,7 @@ impl Heads {
         let _permit = self.inner.downloads.acquire().await.map_err(io::Error::other)?;
         let part = PathBuf::from(format!("{}.part", path.display()));
         let started = std::time::Instant::now();
-        let res = tokio::time::timeout(DOWNLOAD_TIMEOUT, download(client, stream, key.len, want, dir, &part, self.inner.cap.as_ref())).await;
+        let res = tokio::time::timeout(DOWNLOAD_TIMEOUT, download(client, stream, key.len, want, dir, &part, RANGE_PIECE, self.inner.cap.as_ref())).await;
         let res = match res {
             Ok(r) => r,
             Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, format!("download took over {DOWNLOAD_TIMEOUT:?}"))),
@@ -332,7 +336,7 @@ async fn wait_until_available(stream: &StreamInfo) -> io::Result<()> {
     Ok(())
 }
 
-/// `bytes=0-(n-1)` of the stream into `part`.
+/// `bytes=0-(n-1)` of the stream into `part`, in range requests of at most `piece` bytes.
 async fn download(
     client: &Client,
     stream: &StreamInfo,
@@ -340,29 +344,30 @@ async fn download(
     n: u64,
     dir: &Path,
     part: &PathBuf,
+    piece: u64,
     cap: Option<&SpeedCap>,
 ) -> io::Result<()> {
     tokio::fs::create_dir_all(dir).await?;
-    let mut body = fetch_range(
-        client.clone(),
-        stream.url.clone(),
-        stream_headers(stream),
-        total,
-        0,
-        n.saturating_sub(1),
-    )
-    .await?;
     let mut file = tokio::fs::File::create(part).await?;
     let mut written: u64 = 0;
-    while let Some(chunk) = body.next().await {
-        let chunk = chunk?;
-        let take = (n - written).min(chunk.len() as u64) as usize;
-        if let Some(cap) = cap {
-            cap.take(take).await;
+    while written < n {
+        let last = (written + piece.max(1)).min(n) - 1;
+        let mut body = fetch_range(client.clone(), stream.url.clone(), stream_headers(stream), total, written, last).await?;
+        let mut got = 0;
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk?;
+            let take = (last + 1 - written).min(chunk.len() as u64) as usize;
+            if let Some(cap) = cap {
+                cap.take(take).await;
+            }
+            file.write_all(&chunk[..take]).await?;
+            written += take as u64;
+            got += take;
+            if written > last {
+                break;
+            }
         }
-        file.write_all(&chunk[..take]).await?;
-        written += take as u64;
-        if written >= n {
+        if got == 0 {
             break;
         }
     }
@@ -490,6 +495,24 @@ mod tests {
         assert_eq!(find_full(&dir, "vid").await, Some((key.clone(), file)));
         assert!(find_full(&dir, "other").await.is_none());
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// A download bigger than one piece goes in consecutive range requests (YouTube slows down a
+    /// large one) and gives the exact bytes.
+    #[tokio::test]
+    async fn a_big_download_goes_in_pieces() {
+        const SIZE: usize = 2_000_000;
+        let (url, server) = start(SIZE).await;
+        let s = stream(&url, Some(100_000));
+        let dir = tmp();
+        let part = dir.join("x.part");
+        download(&Client::new(), &s, SIZE as u64, SIZE as u64, &dir, &part, 700_000, None).await.unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), *server.data);
+        assert_eq!(
+            *server.ranges.lock().unwrap(),
+            vec!["bytes=0-699999", "bytes=700000-1399999", "bytes=1400000-1999999"]
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A long track keeps only its first twenty minutes, and is not "whole".
