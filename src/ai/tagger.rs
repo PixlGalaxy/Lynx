@@ -138,20 +138,26 @@ impl Tagger {
         let (artist, title) = lookup_names(t);
         let mut genres: Genres = HashMap::new();
 
+        // Last.fm failing (down, rate limited, or the key may not call a method) is not the end:
+        // MusicBrainz and Ollama below still tag the track.
         if let Some(lfm) = &self.lastfm {
             if !title.is_empty() && !artist.is_empty() {
-                let raw = lfm.track_tags(&artist, &title, c).await?;
-                let (g, unknown) = taxonomy::normalize_weighted(&raw, MAX_GENRES);
-                merge(g, 1.0, TagSource::Lastfm, &mut genres);
-                merge(self.map_unknown(&unknown, c).await, 0.8, TagSource::Lastfm, &mut genres);
+                match lfm.track_tags(&artist, &title, c).await {
+                    Ok(raw) => {
+                        let (g, unknown) = taxonomy::normalize_weighted(&raw, MAX_GENRES);
+                        merge(g, 1.0, TagSource::Lastfm, &mut genres);
+                        merge(self.map_unknown(&unknown, c).await, 0.8, TagSource::Lastfm, &mut genres);
+                    }
+                    Err(ApiError::Cancelled) => return Err(TagError::Cancelled),
+                    Err(e) => debug!(error = %e, "Last.fm track tags failed; trying the other sources"),
+                }
             }
             if genres.len() < 2 && !artist.is_empty() {
-                merge(
-                    self.artist_genres(lfm, &artist, c).await?,
-                    0.6,
-                    TagSource::Lastfm,
-                    &mut genres,
-                );
+                match self.artist_genres(lfm, &artist, c).await {
+                    Ok(g) => merge(g, 0.6, TagSource::Lastfm, &mut genres),
+                    Err(TagError::Cancelled) => return Err(TagError::Cancelled),
+                    Err(e) => debug!(error = ?e, "Last.fm artist tags failed; trying the other sources"),
+                }
             }
         }
         if genres.is_empty() {

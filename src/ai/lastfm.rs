@@ -1,16 +1,28 @@
 //! Last.fm client: top tags and similar tracks/artists. Results are cached in the store.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 use tokio_util::sync::CancellationToken;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use super::{limiter::RateLimiter, ApiError};
 use crate::{sources::text::normalize, store::Store};
 
 const BASE: &str = "https://ws.audioscrobbler.com/2.0/";
 const CACHE_NS: &str = "lastfm";
+/// A method the API key may not call (see [`refuses_key`]) is skipped this long.
+const REFUSED_FOR_SECS: i64 = 6 * 60 * 60;
+
+/// Last.fm errors about the key rather than the request: 10 invalid key, 26 suspended key, 33 the
+/// method needs a Pro subscription. Retrying them only spends the rate limit.
+fn refuses_key(code: i64) -> bool {
+    matches!(code, 10 | 26 | 33)
+}
 
 /// A track suggested by Last.fm (not resolved to YouTube yet).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -34,6 +46,8 @@ struct Inner {
     ttl: Duration,
     limiter: RateLimiter,
     base: String,
+    /// Method -> epoch seconds until which it is skipped (the key may not call it).
+    refused: Mutex<HashMap<String, i64>>,
 }
 
 impl LastFm {
@@ -51,6 +65,7 @@ impl LastFm {
                 ttl,
                 limiter: RateLimiter::per_second(5),
                 base,
+                refused: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -213,6 +228,11 @@ impl LastFm {
         params: &[(&str, &str)],
         c: &CancellationToken,
     ) -> Result<T, ApiError> {
+        let now = crate::store::now_secs();
+        let off = self.inner.refused.lock().unwrap_or_else(|p| p.into_inner()).get(method).is_some_and(|until| *until > now);
+        if off {
+            return Err(ApiError::Api(format!("Last.fm {method} is skipped: the API key may not call it")));
+        }
         self.inner.limiter.acquire(c).await.map_err(|_| ApiError::Cancelled)?;
         let mut q: Vec<(&str, &str)> = vec![
             ("method", method),
@@ -243,6 +263,20 @@ impl LastFm {
                 // 6: not found. A missing track is a valid, cacheable answer.
                 6 => Ok(T::default()),
                 29 => Err(ApiError::Http("Last.fm rate limit".into())),
+                n if refuses_key(n) => {
+                    let mut refused = self.inner.refused.lock().unwrap_or_else(|p| p.into_inner());
+                    let was_on = refused.get(method).is_none_or(|until| *until <= now);
+                    refused.insert(method.to_owned(), now + REFUSED_FOR_SECS);
+                    if was_on {
+                        warn!(
+                            method,
+                            code = n,
+                            message = %e.message,
+                            "Last.fm refused this method for the API key; skipping it for 6 h"
+                        );
+                    }
+                    Err(ApiError::Api(format!("Last.fm error {n}: {}", e.message)))
+                }
                 n => Err(ApiError::Api(format!("Last.fm error {n}: {}", e.message))),
             };
         }
@@ -417,6 +451,47 @@ struct RawArtist {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fake Last.fm: `track.gettoptags` needs Pro (error 33), everything else answers empty.
+    async fn fake_lastfm() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use axum::{extract::Query, routing::get, Router};
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        let app = Router::new().route(
+            "/",
+            get(move |Query(q): Query<HashMap<String, String>>| {
+                let counter = counter.clone();
+                async move {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if q.get("method").map(String::as_str) == Some("track.gettoptags") {
+                        r#"{"error":33,"message":"Pro Required - The owner of this API key must have an active Pro subscription to call this method"}"#
+                    } else {
+                        r#"{"similartracks":{"track":[]}}"#
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}/"), hits)
+    }
+
+    #[tokio::test]
+    async fn a_method_the_key_may_not_call_is_skipped_for_a_while() {
+        let (base, hits) = fake_lastfm().await;
+        let store = Store::open_in_memory().await.unwrap();
+        let lfm = LastFm::with_base(reqwest::Client::new(), "k".into(), store, Duration::from_secs(60), base);
+        let c = CancellationToken::new();
+        assert!(lfm.track_tags("Cacti", "Tropical Storm", &c).await.is_err());
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // Skipped without asking again, for any track.
+        assert!(lfm.track_tags("Other", "Song", &c).await.is_err());
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // Other methods still work.
+        assert!(lfm.similar_tracks("Cacti", "Tropical Storm", 5, &c).await.is_ok());
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
 
     #[test]
     fn parses_tag_and_similar_shapes() {
