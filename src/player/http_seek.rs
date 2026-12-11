@@ -20,10 +20,10 @@
 //! nothing for a while is treated as broken (and reopened once at the current byte), and the
 //! synchronous side waits a bounded time for the async side before failing the read or seek.
 //!
-//! A prefetched track may come with its first bytes on disk ([`HeadFile`], see `heads`): the file
-//! is read into memory when the input is created (heads are at most 512 KiB), so probing and the
-//! first seconds need no network, and the rest comes from one range request starting where the
-//! head ends, opened only when a read gets there.
+//! A track may come with its audio on disk ([`HeadFile`], see `heads`): the whole stream, or its
+//! first part. Reads and seeks inside it are served from the file (a piece at a time, never the
+//! whole file in memory), so a saved track needs no network at all; past its end, the rest comes
+//! from one range request opened only when a read gets there.
 //!
 //! The demuxer's probe seeks back and forth within the first few hundred bytes (seen live: 0, 116,
 //! 175, 259, 48). Each seek used to cost a range request (~100 ms), so the source keeps the bytes
@@ -110,11 +110,36 @@ struct RangeRequest {
 
 pub(super) type Body = BoxStream<'static, io::Result<Bytes>>;
 
-/// The first `len` bytes of a stream, saved on disk (`path`).
+/// The first `len` bytes of a stream (or all of it), saved on disk (`path`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeadFile {
     pub path: PathBuf,
     pub len: u64,
+}
+
+/// An open [`HeadFile`], read a piece at a time.
+struct LocalPart {
+    file: std::fs::File,
+    path: PathBuf,
+    len: u64,
+}
+
+impl LocalPart {
+    fn open(path: &std::path::Path, len: u64) -> io::Result<Self> {
+        let file = std::fs::File::open(path)?;
+        let on_disk = file.metadata()?.len();
+        Ok(Self {
+            file,
+            path: path.to_owned(),
+            len: len.min(on_disk),
+        })
+    }
+
+    /// Read at `pos` into `dst` (a local file: fast enough to do inline).
+    fn read_at(&mut self, pos: u64, dst: &mut [u8]) -> io::Result<usize> {
+        self.file.seek(SeekFrom::Start(pos))?;
+        self.file.read(dst)
+    }
 }
 
 /// One bounded range request `bytes=at-last` with the default timeouts (used to download heads).
@@ -238,6 +263,8 @@ struct Pending {
 pub struct SeekableHttpSource {
     req: RangeRequest,
     pos: u64,
+    /// Bytes `0..local.len` of the stream, on disk.
+    local: Option<LocalPart>,
     /// Bytes `0..prefix.len()` of the stream.
     prefix: Vec<u8>,
     /// Body chunks covering `net_at - window_len .. net_at`.
@@ -258,6 +285,7 @@ impl SeekableHttpSource {
         Self {
             req,
             pos,
+            local: None,
             prefix: Vec::new(),
             window: VecDeque::new(),
             window_len: 0,
@@ -268,15 +296,20 @@ impl SeekableHttpSource {
         }
     }
 
-    /// At the start of the stream, serving `head` (its first bytes) from memory: no request until
-    /// a read goes past it.
-    fn with_head(req: RangeRequest, mut head: Vec<u8>) -> Self {
-        head.truncate(req.len.min(head.len() as u64) as usize);
-        let at = head.len() as u64;
-        let mut src = Self::new(req, 0, None);
-        src.prefix = head;
+    /// At `pos`, serving the bytes of `local` (the stream's start, on disk) from the file: no
+    /// request until a read goes past it.
+    fn with_local(req: RangeRequest, local: LocalPart, pos: u64) -> Self {
+        let at = local.len.min(req.len);
+        let mut src = Self::new(req, pos, None);
+        src.local = Some(local);
         src.net_at = at;
         src
+    }
+
+    /// Bytes on disk from `pos` on, if `pos` is in them.
+    fn local_left(&self, pos: u64) -> Option<u64> {
+        let local = self.local.as_ref()?;
+        (pos < local.len).then(|| local.len - pos)
     }
 
     fn len(&self) -> u64 {
@@ -376,6 +409,18 @@ impl AsyncRead for SeekableHttpSource {
             if pos >= this.len() || buf.remaining() == 0 {
                 return Poll::Ready(Ok(()));
             }
+            if let Some(left) = this.local_left(pos) {
+                let want = left.min(buf.remaining() as u64).min(CHUNK as u64) as usize;
+                let local = this.local.as_mut().expect("checked above");
+                let dst = buf.initialize_unfilled_to(want);
+                let n = local.read_at(pos, dst)?;
+                if n == 0 {
+                    return Poll::Ready(Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the saved audio file is short")));
+                }
+                buf.advance(n);
+                this.pos = pos + n as u64;
+                return Poll::Ready(Ok(()));
+            }
             if let Some(at_hand) = this.cached(pos) {
                 let n = at_hand.len().min(buf.remaining());
                 buf.put_slice(&at_hand[..n]);
@@ -434,7 +479,12 @@ impl AsyncSeek for SeekableHttpSource {
             return Poll::Ready(Ok(this.pos));
         };
         // At the end, in the bytes at hand, or a short way ahead on the open body: no request.
-        if !requested && (target >= this.len() || this.cached(target).is_some() || this.net_reaches(target)) {
+        if !requested
+            && (target >= this.len()
+                || this.local_left(target).is_some()
+                || this.cached(target).is_some()
+                || this.net_reaches(target))
+        {
             this.pos = target;
             this.seek_to = None;
             return Poll::Ready(Ok(target));
@@ -464,6 +514,10 @@ impl AsyncMediaSource for SeekableHttpSource {
     }
 
     async fn try_resume(&mut self, offset: u64) -> Result<Box<dyn AsyncMediaSource>, AudioStreamError> {
+        if let Some(local) = &self.local {
+            let reopened = LocalPart::open(&local.path, local.len).map_err(|e| AudioStreamError::Fail(Box::new(e)))?;
+            return Ok(Box::new(SeekableHttpSource::with_local(self.req.clone(), reopened, offset)));
+        }
         let body = self
             .req
             .clone()
@@ -788,21 +842,19 @@ impl SeekableHttpRequest {
         self
     }
 
-    /// The async source at the start of the stream: on the head when there is one (read from its
-    /// file; no request yet), else with the first range request already answered.
+    /// The async source at the start of the stream: on the saved audio when there is some (read
+    /// from its file; no request yet), else with the first range request already answered.
     async fn source(&self) -> io::Result<SeekableHttpSource> {
         if let Some(head) = &self.head {
-            match tokio::fs::read(&head.path).await {
-                Ok(mut data) => {
-                    if (data.len() as u64) < head.len {
-                        warn!(path = %head.path.display(), len = data.len(), expected = head.len, "the head file is short; the network takes over where it ends");
+            match LocalPart::open(&head.path, head.len) {
+                Ok(local) if local.len > 0 => {
+                    if local.len < head.len {
+                        warn!(path = %head.path.display(), len = local.len, expected = head.len, "the saved audio file is short; the network takes over where it ends");
                     }
-                    data.truncate(head.len.min(data.len() as u64) as usize);
-                    if !data.is_empty() {
-                        return Ok(SeekableHttpSource::with_head(self.req.clone(), data));
-                    }
+                    return Ok(SeekableHttpSource::with_local(self.req.clone(), local, 0));
                 }
-                Err(e) => warn!(path = %head.path.display(), error = %e, "could not read the head file; reading from the network"),
+                Ok(_) => warn!(path = %head.path.display(), "the saved audio file is empty; reading from the network"),
+                Err(e) => warn!(path = %head.path.display(), error = %e, "could not open the saved audio file; reading from the network"),
             }
         }
         let body = self.req.clone().open(0).await?;
@@ -1280,6 +1332,34 @@ mod tests {
         let path = std::env::temp_dir().join(format!("lynx-head-{}.bin", uuid::Uuid::new_v4()));
         std::fs::write(&path, &data[..len]).unwrap();
         HeadFile { path, len: len as u64 }
+    }
+
+    /// A whole saved track plays and seeks from its file alone: the URL is never used (it does
+    /// not even exist, like the `lynx-local://` URL of a track with no stream URL).
+    #[tokio::test]
+    async fn a_whole_saved_track_never_touches_the_network() {
+        const SIZE: usize = 2_000_000;
+        let data: Vec<u8> = (0..SIZE).map(|i| (i % 253) as u8).collect();
+        let file = head_of(&data, SIZE);
+        let req = SeekableHttpRequest::new(
+            Client::new(),
+            format!("lynx-local://audio/?clen={SIZE}&itag=251"),
+            HeaderMap::new(),
+            SIZE as u64,
+        )
+        .with_head(Some(file.clone()));
+        let mut src = req.source().await.unwrap();
+        let mut all = Vec::new();
+        src.read_to_end(&mut all).await.unwrap();
+        assert_eq!(all, data, "every byte from the file");
+        src.seek(SeekFrom::Start(1_234_567)).await.unwrap();
+        let mut some = vec![0u8; 1000];
+        src.read_exact(&mut some).await.unwrap();
+        assert_eq!(some, data[1_234_567..1_235_567]);
+        src.seek(SeekFrom::Start(10)).await.unwrap();
+        src.read_exact(&mut some).await.unwrap();
+        assert_eq!(some, data[10..1010], "seeking back reads the file again");
+        let _ = std::fs::remove_file(file.path);
     }
 
     /// The head comes from the file, the rest from one range request that starts where the file

@@ -309,6 +309,11 @@ impl Prefetcher {
         Resolved::Stored
     }
 
+    /// The prepared tracks waiting to play (their saved audio belongs to the channel's window).
+    pub fn ready_playables(&self) -> impl Iterator<Item = &Playable> {
+        self.ready.iter().map(|r| &r.playable)
+    }
+
     /// Keep `playable` for when `uid` plays.
     pub fn store(&mut self, uid: Uuid, playable: Playable) {
         self.ready.retain(|r| r.uid != uid);

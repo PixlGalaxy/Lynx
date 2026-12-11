@@ -29,7 +29,7 @@ use super::{
     },
     lifecycle::{deadline_epoch_ms, EmptyAction, EmptyChannel, QUEUE_END_LEAVE_AFTER},
     messages::{jam_line, Messenger, MessengerDeps, NpData, OwnedNotice},
-    heads::{Fetched, HeadKey},
+    heads::{self, Fetched, HeadKey},
     playback::{http_input, track_events, ytdlp_input, TrackNotifier, TrackSignal},
     prefetch::{Plan, Prefetcher, Resolved, Role, Taken, Want},
     queue::{Entry, PushError, PushResult, Queue, QueueEntry},
@@ -225,6 +225,11 @@ struct JamLink {
     hold_until: Option<Instant>,
     drift_at: Option<Instant>,
     has_humans: bool,
+}
+
+/// Room under `STREAM_CACHE_MAX_MB` for `bytes` more of saved audio.
+async fn has_room(dirs: &crate::procs::StreamDirs, bytes: u64) -> bool {
+    dirs.usage().await.saturating_add(bytes) <= dirs.max_bytes()
 }
 
 /// Count a cut of `p` as a skip: only once it played, and not in its last seconds.
@@ -434,6 +439,8 @@ struct Player {
     /// Why the next `end_track` happens when it is not a cut (it ended, or it failed): anything
     /// else that stops a playing track counts as skipped.
     track_ends: Option<TrackEnd>,
+    /// Video of the track that played before the current one (its saved audio is kept).
+    last_played_id: Option<String>,
     seek_trouble: Option<SeekTrouble>,
     /// The playing input must be playable by then (see `PLAYABLE_TIMEOUT`).
     playable_deadline: Option<Instant>,
@@ -493,6 +500,7 @@ pub async fn run(s: Spawn) {
         failures: 0,
         stream_retry: None,
         track_ends: None,
+        last_played_id: None,
         seek_trouble: None,
         playable_deadline: None,
         reconcile_at: None,
@@ -1093,10 +1101,6 @@ impl Player {
         let uid = entry.uid;
         let (g, c) = (self.guild_id, self.voice_channel_id);
         let procs = self.deps.procs.clone();
-        if cleanup_first {
-            let dirs = sources.stream_dirs();
-            self.manager.heads().forget_dir(&dirs.track_path(g, c, uid));
-        }
         tokio::spawn(async move {
             if cleanup_first {
                 procs.kill_track(g, c, uid).await;
@@ -1251,6 +1255,9 @@ impl Player {
             startup,
         });
         self.prefetch.track_started(Instant::now(), !paused);
+        // The window moved: keep the previous track's audio, drop older; save this one if needed.
+        self.save_playing_audio();
+        self.sync_audio();
         self.persist(false);
         self.publish();
         self.messenger.now_playing(self.np_data(&entry));
@@ -1308,7 +1315,7 @@ impl Player {
             (input, HeadFrom::Pipe)
         } else {
             let head = match HeadKey::of(played_id(playable), &playable.stream) {
-                Some(key) => self.manager.heads().lookup(&key).await,
+                Some(key) => heads::lookup(&self.audio_dir(), &key).await,
                 None => None,
             };
             let from = if head.is_some() { HeadFrom::Disk } else { HeadFrom::Net };
@@ -1355,6 +1362,7 @@ impl Player {
     fn end_track(&mut self) {
         let ends = self.track_ends.take();
         let Some(p) = self.stop_input() else { return };
+        self.last_played_id = Some(played_id(&p.playable).to_owned());
         self.record_play(&p);
         if ends.is_none() {
             count_skip(&p);
@@ -1596,10 +1604,66 @@ impl Player {
         let procs = self.deps.procs.clone();
         let dirs = self.deps.sources.stream_dirs().clone();
         let (g, c) = (self.guild_id, self.voice_channel_id);
-        self.manager.heads().forget_dir(&dirs.track_path(g, c, uid));
         tokio::spawn(async move {
             procs.kill_track(g, c, uid).await;
             dirs.remove_track(g, c, uid).await;
+        });
+    }
+
+    /// The channel's saved track audio.
+    fn audio_dir(&self) -> std::path::PathBuf {
+        self.deps.sources.stream_dirs().audio_path(self.guild_id, self.voice_channel_id)
+    }
+
+    /// The videos whose saved audio the channel keeps: the previous track, the one playing (or
+    /// loading) and the next `PREFETCH_TRACKS`. Skipping back one plays at once from disk.
+    fn audio_window(&self) -> HashSet<String> {
+        let mut keep = HashSet::new();
+        keep.extend(self.last_played_id.clone());
+        if let Some(p) = &self.playing {
+            keep.insert(played_id(&p.playable).to_owned());
+        }
+        let ahead = self.deps.config.prefetch_tracks;
+        let entries = self
+            .queue
+            .history(1)
+            .into_iter()
+            .chain(self.queue.current().cloned())
+            .chain(self.queue.upcoming().iter().take(ahead).cloned());
+        keep.extend(entries.filter_map(|e| e.info.youtube_id.clone()));
+        keep.extend(self.prefetch.ready_playables().map(|p| played_id(p).to_owned()));
+        keep
+    }
+
+    /// Delete the saved audio that left the window (the queue moved on or changed).
+    fn sync_audio(&self) {
+        let (dir, keep) = (self.audio_dir(), self.audio_window());
+        let guild = self.guild_id;
+        tokio::spawn(async move {
+            let n = heads::keep_only(&dir, &keep).await;
+            if n > 0 {
+                debug!(guild, deleted = n, "saved audio that left the window deleted");
+            }
+        });
+    }
+
+    /// Save the playing track's audio in the background (it streams meanwhile), so going back to
+    /// it plays from disk. Nothing when it is saved already or there is no room.
+    fn save_playing_audio(&self) {
+        let Some(p) = &self.playing else { return };
+        let Some(key) = HeadKey::of(played_id(&p.playable), &p.playable.stream) else { return };
+        let (heads, client, stream) = (self.manager.heads().clone(), self.deps.http.clone(), p.playable.stream.clone());
+        let (dirs, dir, guild) = (self.deps.sources.stream_dirs().clone(), self.audio_dir(), self.guild_id);
+        tokio::spawn(async move {
+            if !has_room(&dirs, heads::local_bytes(key.len, stream.duration_ms)).await {
+                debug!(guild, "no room left for saved audio; the track only streams");
+                return;
+            }
+            match heads.fetch(&client, &stream, &key, &dir).await {
+                Ok(Fetched::Downloaded(f)) => debug!(guild, bytes = f.len, "playing track audio saved"),
+                Ok(_) => {}
+                Err(e) => debug!(guild, error = %e, "could not save the playing track's audio"),
+            }
         });
     }
 
@@ -2598,6 +2662,8 @@ impl Player {
                 None => self.prefetch.done(job, Instant::now()),
             }
         }
+        // The queue changed (or the prefetches did): what is no longer in the window goes.
+        self.sync_audio();
     }
 
     /// One prefetch job: prepare the track (reported as `Command::Prepared`), then make sure the
@@ -2607,11 +2673,8 @@ impl Player {
         let heads = self.manager.heads().clone();
         let client = self.deps.http.clone();
         let owner = self.owner(Some(entry.uid));
-        let dir = self
-            .deps
-            .sources
-            .stream_dirs()
-            .track_path(self.guild_id, self.voice_channel_id, entry.uid);
+        let dir = self.audio_dir();
+        let dirs = self.deps.sources.stream_dirs().clone();
         let tx = self.tx.clone();
         let info = entry.info.clone();
         let uid = entry.uid;
@@ -2635,11 +2698,15 @@ impl Player {
             };
             let _ = tokio::time::timeout(Duration::from_secs(10), tx.send(cmd)).await;
             if let Some((key, stream)) = head {
-                match heads.fetch(&client, &stream, &key, &dir).await {
-                    Ok(Fetched::Downloaded(h)) => debug!(guild, %uid, bytes = h.len, "prefetch: head downloaded"),
-                    Ok(Fetched::Existing(_)) => debug!(guild, %uid, "prefetch: head already on disk"),
-                    Ok(Fetched::Busy) => debug!(guild, %uid, "prefetch: head downloading elsewhere"),
-                    Err(e) => debug!(guild, %uid, error = %e, "prefetch: head download failed; the track starts from the network"),
+                if !has_room(&dirs, heads::local_bytes(key.len, stream.duration_ms)).await {
+                    debug!(guild, %uid, "prefetch: no room left for saved audio; the track will stream");
+                } else {
+                    match heads.fetch(&client, &stream, &key, &dir).await {
+                        Ok(Fetched::Downloaded(h)) => debug!(guild, %uid, bytes = h.len, "prefetch: audio saved"),
+                        Ok(Fetched::Existing(_)) => debug!(guild, %uid, "prefetch: audio already on disk"),
+                        Ok(Fetched::Busy) => debug!(guild, %uid, "prefetch: audio already downloading"),
+                        Err(e) => debug!(guild, %uid, error = %e, "prefetch: saving the audio failed; the track will stream"),
+                    }
                 }
             }
             let _ = tokio::time::timeout(Duration::from_secs(10), tx.send(Command::PrefetchDone { job })).await;
@@ -2907,8 +2974,12 @@ impl Player {
         for c in self.old_channels.iter().copied().chain([self.voice_channel_id]) {
             self.deps.procs.kill_channel(self.guild_id, c).await;
             let dirs = self.deps.sources.stream_dirs();
-            self.manager.heads().forget_dir(&dirs.channel_path(self.guild_id, c));
-            dirs.remove_channel(self.guild_id, c).await;
+            // A restart resumes the queue: its saved audio stays. Otherwise the session is over.
+            if reason == EndReason::Shutdown && c == self.voice_channel_id {
+                dirs.remove_channel_keep_audio(self.guild_id, c).await;
+            } else {
+                dirs.remove_channel(self.guild_id, c).await;
+            }
         }
 
         let minutes = self.deps.config.empty_channel_timeout_secs.div_ceil(60).max(1);

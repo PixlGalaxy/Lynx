@@ -846,6 +846,10 @@ impl PlayerManager {
         let Some(p) = self.get(guild_id, voice_channel_id) else {
             return false;
         };
+        // The saved audio of a channel that plays (its window: previous, current, next tracks).
+        if track == crate::procs::dirs::AUDIO_DIR {
+            return true;
+        }
         let s = p.snapshot();
         let ahead = self.inner.deps.config.prefetch_tracks.max(1);
         s.current

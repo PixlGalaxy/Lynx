@@ -82,6 +82,15 @@ pub async fn boot(lynx: Arc<Lynx>) {
         });
     }
     while set.join_next().await.is_some() {}
+    // Saved audio kept over the restart for channels that did not resume is not needed.
+    let idle = lynx
+        .sources
+        .stream_dirs()
+        .remove_idle_channels(|g, c| lynx.players.get(g, c).is_some())
+        .await;
+    if idle > 0 {
+        info!(channels = idle, "saved audio of channels that did not resume deleted");
+    }
     lynx.booted.store(true, std::sync::atomic::Ordering::Release);
     let (activity, status) = super::ready_presence(&lynx.config);
     for bot in lynx.bots.bots() {

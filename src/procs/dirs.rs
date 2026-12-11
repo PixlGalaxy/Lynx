@@ -1,5 +1,7 @@
-//! Per-channel temporary directories for stream fragments:
-//! `DATA_DIR/streams/{guild_id}/{voice_channel_id}/{track_uid}/`.
+//! Per-channel directories for stream files:
+//! `DATA_DIR/streams/{guild_id}/{voice_channel_id}/{track_uid}/` (temporary fragments of one
+//! track) and `.../{voice_channel_id}/audio/` (the channel's saved track audio, see
+//! `player::heads`; kept across a restart so the resumed queue plays at once).
 
 use std::{
     path::{Path, PathBuf},
@@ -9,6 +11,9 @@ use std::{
 use uuid::Uuid;
 
 use super::ProcOwner;
+
+/// A channel's saved track audio (see `player::heads`).
+pub const AUDIO_DIR: &str = "audio";
 
 #[derive(Debug, Clone)]
 pub struct StreamDirs {
@@ -33,6 +38,21 @@ impl StreamDirs {
         self.channel_path(guild_id, voice_channel_id).join(track_uid.to_string())
     }
 
+    /// The channel's saved track audio.
+    pub fn audio_path(&self, guild_id: u64, voice_channel_id: u64) -> PathBuf {
+        self.channel_path(guild_id, voice_channel_id).join(AUDIO_DIR)
+    }
+
+    pub fn max_bytes(&self) -> u64 {
+        self.max_bytes
+    }
+
+    /// Bytes used by everything under the root.
+    pub async fn usage(&self) -> u64 {
+        let root = self.root.clone();
+        tokio::task::spawn_blocking(move || dir_usage(&root).0).await.unwrap_or(0)
+    }
+
     /// Create (if needed) and return the work dir for `owner`. Owners without a track get a
     /// fresh one-off dir that the caller should remove when done.
     pub async fn create_for(&self, owner: &ProcOwner) -> std::io::Result<PathBuf> {
@@ -53,10 +73,66 @@ impl StreamDirs {
         let _ = tokio::fs::remove_dir(self.root.join(guild_id.to_string())).await;
     }
 
-    /// Wipe everything (startup).
+    /// Remove a channel's temporary track dirs but keep its saved audio (shutdown: the session
+    /// resumes after the restart).
+    pub async fn remove_channel_keep_audio(&self, guild_id: u64, voice_channel_id: u64) {
+        for (name, path) in subdirs(&self.channel_path(guild_id, voice_channel_id)) {
+            if name != AUDIO_DIR {
+                remove(&path).await;
+            }
+        }
+    }
+
+    /// Wipe everything (tests).
     pub async fn clear(&self) -> std::io::Result<()> {
         remove(&self.root).await;
         tokio::fs::create_dir_all(&self.root).await
+    }
+
+    /// Startup: wipe the temporary track dirs (and partial downloads) but keep each channel's
+    /// saved audio for the sessions about to resume.
+    pub async fn clear_keep_audio(&self) -> std::io::Result<()> {
+        let root = self.root.clone();
+        tokio::task::spawn_blocking(move || {
+            for (_, g) in subdirs(&root) {
+                for (_, c) in subdirs(&g) {
+                    for (name, path) in subdirs(&c) {
+                        if name == AUDIO_DIR {
+                            let Ok(rd) = std::fs::read_dir(&path) else { continue };
+                            for e in rd.flatten() {
+                                if e.file_name().to_string_lossy().ends_with(".part") {
+                                    let _ = std::fs::remove_file(e.path());
+                                }
+                            }
+                        } else {
+                            let _ = std::fs::remove_dir_all(&path);
+                        }
+                    }
+                }
+            }
+        })
+        .await
+        .map_err(std::io::Error::other)?;
+        tokio::fs::create_dir_all(&self.root).await
+    }
+
+    /// After the sessions resumed: drop the folders of channels that have no player (their
+    /// saved audio is not needed). Returns how many channels were removed.
+    pub async fn remove_idle_channels<F>(&self, live: F) -> usize
+    where
+        F: Fn(u64, u64) -> bool,
+    {
+        let mut removed = 0;
+        for (g, gpath) in subdirs(&self.root) {
+            for (c, _) in subdirs(&gpath) {
+                let (Ok(g), Ok(c)) = (g.parse::<u64>(), c.parse::<u64>()) else { continue };
+                if !live(g, c) {
+                    self.remove_channel(g, c).await;
+                    removed += 1;
+                }
+            }
+        }
+        removed
     }
 
     /// Delete the oldest track dirs until the total size fits `STREAM_CACHE_MAX_MB`.
@@ -174,6 +250,37 @@ mod tests {
         dirs.remove_channel(11, 23).await;
         assert!(!dirs.root().join("11").exists());
         dirs.clear().await.unwrap();
+        let _ = std::fs::remove_dir_all(dirs.root());
+    }
+
+    #[tokio::test]
+    async fn saved_audio_survives_a_restart_until_its_channel_is_gone() {
+        let dirs = StreamDirs::new(tmp_root(), 10);
+        let t = Uuid::new_v4();
+        let track = dirs.create_for(&ProcOwner::new(1, 2, Some(t))).await.unwrap();
+        let audio = dirs.audio_path(1, 2);
+        std::fs::create_dir_all(&audio).unwrap();
+        std::fs::write(audio.join("a.bin"), [1]).unwrap();
+        std::fs::write(audio.join("b.bin.part"), [1]).unwrap();
+        let other_audio = dirs.audio_path(1, 3);
+        std::fs::create_dir_all(&other_audio).unwrap();
+
+        dirs.clear_keep_audio().await.unwrap();
+        assert!(!track.exists(), "temporary dirs go");
+        assert!(audio.join("a.bin").exists(), "saved audio stays");
+        assert!(!audio.join("b.bin.part").exists(), "partial downloads go");
+
+        // Channel 2 resumed, channel 3 did not.
+        assert_eq!(dirs.remove_idle_channels(|g, c| (g, c) == (1, 2)).await, 1);
+        assert!(audio.join("a.bin").exists());
+        assert!(!dirs.channel_path(1, 3).exists());
+
+        // A shutdown keeps the audio; a session end removes the channel.
+        dirs.create_for(&ProcOwner::new(1, 2, Some(t))).await.unwrap();
+        dirs.remove_channel_keep_audio(1, 2).await;
+        assert!(audio.join("a.bin").exists() && !track.exists());
+        dirs.remove_channel(1, 2).await;
+        assert!(!dirs.channel_path(1, 2).exists());
         let _ = std::fs::remove_dir_all(dirs.root());
     }
 

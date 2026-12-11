@@ -639,6 +639,24 @@ impl Sources {
         };
         let store = &self.inner.store;
         let cached: Option<Option<String>> = store.cache_get(fallback::CACHE_NS, &orig).await.ok().flatten();
+        // Saved whole in the channel's folder (it played or was prefetched there): no yt-dlp, no URL.
+        if owner.guild_id != 0 {
+            let dir = self.inner.dirs.audio_path(owner.guild_id, owner.voice_channel_id);
+            let ids: Vec<String> = cached.clone().flatten().into_iter().chain([orig.clone()]).collect();
+            for id in ids {
+                if let Some((key, _)) = crate::player::heads::find_full(&dir, &id).await {
+                    t.cache_hit = true;
+                    let stream = local_stream(&key, track.duration_ms);
+                    debug!(id = %id, "track plays from its saved audio");
+                    return Ok(if id == orig {
+                        self.playable(track, stream, watch_url(&orig), Some(orig), None, owner)
+                    } else {
+                        let reason = format!("{orig} is unavailable here; playing the saved substitute {id}");
+                        self.substitute(track, &orig, &id, stream, reason, owner)
+                    });
+                }
+            }
+        }
         let mut tried = HashSet::from([orig.clone()]);
         if let Some(Some(alt)) = &cached {
             match self.youtube_stream(alt, owner).await {
@@ -751,6 +769,13 @@ impl Sources {
             let Ok(track) = sources.ensure_youtube(&track).await else {
                 return;
             };
+            if let Some(id) = &track.youtube_id {
+                // Saved whole in the channel's folder: it plays without a URL.
+                let dir = sources.inner.dirs.audio_path(owner.guild_id, owner.voice_channel_id);
+                if owner.guild_id != 0 && crate::player::heads::find_full(&dir, id).await.is_some() {
+                    return;
+                }
+            }
             match &track.youtube_id {
                 Some(id) => {
                     // A known substitute (or known failure) is handled by prepare itself.
@@ -871,6 +896,25 @@ fn needs_music_meta(track: &TrackInfo) -> bool {
     track.music.is_none() && youtube && track.youtube_id.is_some()
 }
 
+/// A stream read only from its saved file (`player::heads`): the URL carries just what the player
+/// needs to open it (whole length and format) and never reaches the network.
+fn local_stream(key: &crate::player::heads::HeadKey, duration_ms: Option<u64>) -> StreamInfo {
+    let opus = matches!(key.format.as_str(), "249" | "250" | "251");
+    StreamInfo {
+        url: format!("lynx-local://audio/?clen={}&itag={}", key.len, key.format),
+        http_headers: Vec::new(),
+        expires_at: i64::MAX,
+        container: opus.then(|| "webm".to_owned()),
+        codec: opus.then(|| "opus".to_owned()),
+        format_id: Some(key.format.clone()),
+        protocol: None,
+        is_opus: opus,
+        needs_ytdlp: false,
+        duration_ms,
+        available_at: None,
+    }
+}
+
 /// Keep the stats of the resolve that produced the playing stream.
 fn record(t: &mut PrepareTimings, stats: ResolveStats) {
     t.cache_hit = stats.cache_hit;
@@ -928,6 +972,43 @@ impl fallback::Alternatives for LiveAlternatives<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A track saved whole in the channel's folder is prepared from it: no yt-dlp (the id does not
+    /// exist on YouTube, so asking would fail), a local stream the player reads from the file.
+    #[tokio::test]
+    async fn a_saved_track_needs_no_url() {
+        let dir = std::env::temp_dir().join(format!("lynx-saved-{}", uuid::Uuid::new_v4()));
+        let config = crate::ai::test_util::config(dir.clone());
+        let store = Store::open_in_memory().await.unwrap();
+        let s = Sources::new(&config, store, ProcessRegistry::new()).unwrap();
+        let owner = ProcOwner::new(10, 20, Some(uuid::Uuid::new_v4()));
+        let id = "zzzzzzzzzz1";
+        let key = crate::player::heads::HeadKey {
+            id: id.into(),
+            format: "251".into(),
+            len: 5,
+        };
+        let audio = s.stream_dirs().audio_path(10, 20);
+        std::fs::create_dir_all(&audio).unwrap();
+        std::fs::write(audio.join(key.file_name()), [1, 2, 3, 4, 5]).unwrap();
+        let mut t = crate::store::test_util::track(id);
+        t.music = Some(MusicMeta {
+            youtube_id: id.into(),
+            title: "Saved".into(),
+            artists: Vec::new(),
+            album: None,
+            isrc: None,
+        });
+        let started = std::time::Instant::now();
+        let p = s.prepare(&t, &owner).await.unwrap();
+        assert!(p.stream.url.starts_with("lynx-local://"), "{}", p.stream.url);
+        assert_eq!(p.played_youtube_id.as_deref(), Some(id));
+        assert_eq!(crate::player::heads::HeadKey::of(id, &p.stream), Some(key));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "no resolve");
+        // Another channel has no file: it would have to resolve.
+        assert!(crate::player::heads::find_full(&s.stream_dirs().audio_path(10, 21), id).await.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn probe_slots_per_user() {

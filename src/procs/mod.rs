@@ -6,7 +6,7 @@
 
 #![allow(dead_code)]
 
-mod dirs;
+pub mod dirs;
 
 use std::{
     ffi::OsString,
