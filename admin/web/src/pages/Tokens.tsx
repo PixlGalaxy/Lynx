@@ -7,18 +7,45 @@ import { useErrorText } from '../lib/errors'
 import { formatDateTime } from '../lib/time'
 import type { ApiToken } from '../lib/types'
 
+/**
+ * Copy `text`. The Clipboard API only exists on HTTPS (or localhost); the admin panel is usually
+ * opened over plain HTTP on the LAN, so fall back to selecting a hidden text box and `copy`.
+ */
+async function copyText(text: string): Promise<boolean> {
+  if (window.isSecureContext && navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // fall through to the old way
+    }
+  }
+  const box = document.createElement('textarea')
+  box.value = text
+  box.setAttribute('readonly', '')
+  box.style.position = 'fixed'
+  box.style.opacity = '0'
+  document.body.appendChild(box)
+  box.select()
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
+  box.remove()
+  return ok
+}
+
 /** The token just made: shown this once, with a ready-to-use example. */
 function NewToken({ token, onDone }: { token: string; onDone: () => void }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   const example = `curl -H "Authorization: Bearer ${token}" ${location.origin}/api/logs/files?kind=system`
   const copy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text)
+    if (await copyText(text)) {
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
-    } catch {
-      // clipboard blocked (plain HTTP on another host): the text is selectable
     }
   }
   return (
