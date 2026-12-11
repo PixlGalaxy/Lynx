@@ -96,6 +96,11 @@ impl Default for Timeouts {
     }
 }
 
+/// Bytes per range request. YouTube sends a range of more than ~10 MiB at playback pace (~32 KB/s,
+/// measured), barely over what playback needs; up to 10 MiB comes at full speed. A longer read
+/// goes on with the next range when one ends.
+pub(super) const RANGE_PIECE: u64 = 8 * 1024 * 1024;
+
 /// Asks for a new URL (and headers) of the same stream: same encode, same byte length.
 pub type Refresher = Arc<dyn Fn() -> BoxFuture<'static, io::Result<(String, HeaderMap)>> + Send + Sync>;
 
@@ -137,6 +142,8 @@ struct RangeRequest {
     /// Range requests made for this input (shared by clones), logged with each one.
     opened: Arc<AtomicU32>,
     refresh: UrlRefresh,
+    /// Bytes per range request ([`RANGE_PIECE`]).
+    piece: u64,
     /// Where the track's audio is saved once its download finishes: a track that started on the
     /// network switches to it the next time it needs a request (a broken body, a far seek).
     saved: Option<PathBuf>,
@@ -186,6 +193,7 @@ pub(super) async fn fetch_range(client: Client, url: String, headers: HeaderMap,
         timeouts: Timeouts::default(),
         opened: Arc::default(),
         refresh: UrlRefresh::default(),
+        piece: RANGE_PIECE,
         saved: None,
     }
     .open_span(at, last)
@@ -197,8 +205,13 @@ impl RangeRequest {
     /// `Content-Range` starts at `at` is accepted: anything else would put the demuxer at the
     /// wrong byte. The body fails when it sends nothing for `timeouts.stall`.
     async fn open(self, at: u64) -> io::Result<Body> {
-        let last = self.len.saturating_sub(1);
+        let last = self.span_end(at).saturating_sub(1);
         self.open_span(at, last).await
+    }
+
+    /// The end (exclusive) of the range a request from `at` asks for.
+    fn span_end(&self, at: u64) -> u64 {
+        at.saturating_add(self.piece.max(1)).min(self.len)
     }
 
     /// [`Self::open`] for `bytes=at-last`. A URL YouTube refuses (403 / 410) is replaced once by
@@ -374,6 +387,8 @@ pub struct SeekableHttpSource {
     window_len: u64,
     /// The byte the open (or opening) body delivers next.
     net_at: u64,
+    /// Where the open (or opening) body's range ends (exclusive): the next range starts there.
+    span_end: u64,
     /// A seek in progress: the target, and whether it waits for its own range request.
     seek_to: Option<(u64, bool)>,
     /// The body broke and was reopened; reset by the next successful chunk.
@@ -384,6 +399,7 @@ pub struct SeekableHttpSource {
 impl SeekableHttpSource {
     /// At `pos`, with `body` (if any) delivering from `pos`.
     fn new(req: RangeRequest, pos: u64, body: Option<Body>) -> Self {
+        let span_end = req.span_end(pos);
         Self {
             req,
             pos,
@@ -392,6 +408,7 @@ impl SeekableHttpSource {
             window: VecDeque::new(),
             window_len: 0,
             net_at: pos,
+            span_end,
             seek_to: None,
             retried: false,
             pending: Mutex::new(Pending { body, opening: None }),
@@ -502,6 +519,8 @@ impl SeekableHttpSource {
             return;
         }
         pending.body = None;
+        self.span_end = req.span_end(at);
+        let pending = self.pending();
         pending.opening = Some((at, req.open(at).boxed()));
         if at != self.net_at {
             self.window.clear();
@@ -572,6 +591,12 @@ impl AsyncRead for SeekableHttpSource {
                     continue;
                 }
                 Some(Err(e)) => e,
+                // The range is done: the next one goes on from there.
+                None if this.net_at >= this.span_end && this.net_at < this.len() => {
+                    let at = this.net_at;
+                    this.ensure_opening(at);
+                    continue;
+                }
                 None => io::Error::new(io::ErrorKind::UnexpectedEof, "the stream ended early"),
             };
             this.pending().body = None;
@@ -975,6 +1000,7 @@ impl SeekableHttpRequest {
                 timeouts: Timeouts::default(),
                 opened: Arc::default(),
                 refresh: UrlRefresh::default(),
+                piece: RANGE_PIECE,
                 saved: None,
             },
             head: None,
@@ -1235,6 +1261,7 @@ mod tests {
                 timeouts: Timeouts::default(),
                 opened: Arc::default(),
                 refresh: UrlRefresh::default(),
+                piece: RANGE_PIECE,
                 saved: None,
             },
             0,
@@ -1276,6 +1303,25 @@ mod tests {
             ranges(&server),
             vec![format!("bytes=0-{last}"), format!("bytes=1000-{last}")]
         );
+    }
+
+    /// A stream longer than one piece is read in consecutive bounded ranges (YouTube slows a big
+    /// one down), seamlessly.
+    #[tokio::test]
+    async fn a_long_stream_is_read_in_pieces() {
+        const SIZE: usize = 25_000;
+        let (url, server) = start(SIZE).await;
+        let mut req = request(&url, SIZE as u64);
+        req.req.piece = 10_000;
+        let mut src = req.source().await.unwrap();
+        let mut all = Vec::new();
+        src.read_to_end(&mut all).await.unwrap();
+        assert_eq!(all, *server.data);
+        assert_eq!(ranges(&server), vec!["bytes=0-9999", "bytes=10000-19999", "bytes=20000-24999"]);
+        src.seek(SeekFrom::Start(3_000)).await.unwrap();
+        let mut buf = [0u8; 100];
+        src.read_exact(&mut buf).await.unwrap();
+        assert_eq!(buf, server.data[3_000..3_100]);
     }
 
     /// A track that started on the network, whose audio got saved meanwhile: when its body breaks

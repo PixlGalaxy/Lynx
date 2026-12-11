@@ -26,7 +26,7 @@ use tokio::{io::AsyncWriteExt, sync::Semaphore};
 use tracing::debug;
 
 use super::{
-    http_seek::{fetch_range, HeadFile},
+    http_seek::{fetch_range, HeadFile, RANGE_PIECE},
     playback::{content_length, stream_headers},
 };
 use crate::sources::StreamInfo;
@@ -46,10 +46,6 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 /// The URL may not be requested before `available_at`; a download waits at most this long for it.
 const MAX_AVAILABILITY_WAIT: Duration = Duration::from_secs(20);
 const EXT: &str = "bin";
-/// Bytes per range request of a download. YouTube sends a range of more than ~10 MiB at playback
-/// pace (~32 KB/s, measured), so the first 20 minutes of a long track (~24 MB) would take ages in
-/// one request; up to 10 MiB comes at full speed.
-const RANGE_PIECE: u64 = 8 * 1024 * 1024;
 
 /// One exact encode of a track.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
