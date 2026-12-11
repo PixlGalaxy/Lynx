@@ -96,6 +96,36 @@ impl Default for Timeouts {
     }
 }
 
+/// Asks for a new URL (and headers) of the same stream: same encode, same byte length.
+pub type Refresher = Arc<dyn Fn() -> BoxFuture<'static, io::Result<(String, HeaderMap)>> + Send + Sync>;
+
+/// A newer URL replaces a stream URL YouTube stopped accepting (it refuses an old one for new
+/// requests after a few minutes), so the track goes on where it was.
+#[derive(Clone, Default)]
+struct UrlRefresh {
+    refresher: Option<Refresher>,
+    /// The newest URL and headers (shared by clones); the original ones until then.
+    fresh: Arc<Mutex<Option<(String, HeaderMap)>>>,
+    /// One refresh at a time; when it got its URL.
+    lock: Arc<tokio::sync::Mutex<Option<std::time::Instant>>>,
+    /// A refresh ahead of the end of the saved audio was started (once per input).
+    ahead: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl std::fmt::Debug for UrlRefresh {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UrlRefresh").field("enabled", &self.refresher.is_some()).finish()
+    }
+}
+
+/// A refresh this recent is not done again (another read or seek just did it).
+const REFRESH_REUSE: Duration = Duration::from_secs(30);
+/// A refresh may take this long (yt-dlp resolve).
+const REFRESH_TIMEOUT: Duration = Duration::from_secs(45);
+/// Saved audio left when a long track asks for a fresh URL ahead (~60 s of 160 kbps Opus): the
+/// rest of the track streams with it.
+const REFRESH_AHEAD_BYTES: u64 = 1_200_000;
+
 /// Where and how to fetch the stream; every request is a bounded range request.
 #[derive(Clone, Debug)]
 struct RangeRequest {
@@ -106,6 +136,7 @@ struct RangeRequest {
     timeouts: Timeouts,
     /// Range requests made for this input (shared by clones), logged with each one.
     opened: Arc<AtomicU32>,
+    refresh: UrlRefresh,
 }
 
 pub(super) type Body = BoxStream<'static, io::Result<Bytes>>;
@@ -151,6 +182,7 @@ pub(super) async fn fetch_range(client: Client, url: String, headers: HeaderMap,
         len: total,
         timeouts: Timeouts::default(),
         opened: Arc::default(),
+        refresh: UrlRefresh::default(),
     }
     .open_span(at, last)
     .await
@@ -165,8 +197,67 @@ impl RangeRequest {
         self.open_span(at, last).await
     }
 
-    /// [`Self::open`] for `bytes=at-last`.
+    /// [`Self::open`] for `bytes=at-last`. A URL YouTube refuses (403 / 410) is replaced once by
+    /// a fresh one (see [`UrlRefresh`]) and the request made again.
     async fn open_span(self, at: u64, last: u64) -> io::Result<Body> {
+        match self.clone().open_span_once(at, last).await {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && self.refresh.refresher.is_some() => {
+                warn!(from = at, error = %e, "stream URL refused; asking for a new one");
+                match self.refresh_now().await {
+                    Ok(()) => self.open_span_once(at, last).await,
+                    Err(re) => {
+                        warn!(error = %re, "could not get a new stream URL");
+                        Err(e)
+                    }
+                }
+            }
+            other => other,
+        }
+    }
+
+    /// The URL and headers to use: the newest refreshed ones, else the original.
+    fn target(&self) -> (String, HeaderMap) {
+        self.refresh
+            .fresh
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+            .unwrap_or_else(|| (self.url.clone(), self.headers.clone()))
+    }
+
+    /// Get a new URL now (unless one was got moments ago).
+    async fn refresh_now(&self) -> io::Result<()> {
+        let Some(refresher) = self.refresh.refresher.clone() else {
+            return Err(io::Error::other("this stream cannot get a new URL"));
+        };
+        let mut last = self.refresh.lock.lock().await;
+        if last.is_some_and(|t| t.elapsed() < REFRESH_REUSE) {
+            return Ok(());
+        }
+        let started = std::time::Instant::now();
+        let (url, headers) = tokio::time::timeout(REFRESH_TIMEOUT, refresher())
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "getting a new stream URL took too long"))??;
+        *self.refresh.fresh.lock().unwrap_or_else(|p| p.into_inner()) = Some((url, headers));
+        *last = Some(std::time::Instant::now());
+        debug!(took_ms = started.elapsed().as_millis() as u64, "new stream URL");
+        Ok(())
+    }
+
+    /// Get a new URL in the background, once per input (ahead of the end of the saved audio).
+    fn refresh_ahead(&self) {
+        if self.refresh.refresher.is_none() || self.refresh.ahead.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let req = self.clone();
+        tokio::spawn(async move {
+            if let Err(e) = req.refresh_now().await {
+                debug!(error = %e, "could not get a new stream URL ahead; the next request tries again");
+            }
+        });
+    }
+
+    async fn open_span_once(self, at: u64, last: u64) -> io::Result<Body> {
         let limit = self.timeouts.open;
         let len = self.len;
         let request = self.opened.fetch_add(1, Ordering::Relaxed) + 1;
@@ -187,15 +278,22 @@ impl RangeRequest {
     }
 
     async fn open_now(self, at: u64, last: u64) -> io::Result<Body> {
+        let (url, headers) = self.target();
         let resp = self
             .client
-            .get(&self.url)
-            .headers(self.headers)
+            .get(&url)
+            .headers(headers)
             .header(RANGE, format!("bytes={at}-{last}"))
             .send()
             .await
             .map_err(io::Error::other)?;
         let status = resp.status();
+        if matches!(status, StatusCode::FORBIDDEN | StatusCode::GONE) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("range request from byte {at} answered {status}"),
+            ));
+        }
         if status != StatusCode::PARTIAL_CONTENT {
             return Err(io::Error::other(format!(
                 "range request from byte {at} answered {status}"
@@ -410,6 +508,10 @@ impl AsyncRead for SeekableHttpSource {
                 return Poll::Ready(Ok(()));
             }
             if let Some(left) = this.local_left(pos) {
+                // A long track (only its start is saved): get a fresh URL for the rest ahead.
+                if left <= REFRESH_AHEAD_BYTES && this.local.as_ref().is_some_and(|l| l.len < this.req.len) {
+                    this.req.refresh_ahead();
+                }
                 let want = left.min(buf.remaining() as u64).min(CHUNK as u64) as usize;
                 let local = this.local.as_mut().expect("checked above");
                 let dst = buf.initialize_unfilled_to(want);
@@ -831,9 +933,17 @@ impl SeekableHttpRequest {
                 len,
                 timeouts: Timeouts::default(),
                 opened: Arc::default(),
+                refresh: UrlRefresh::default(),
             },
             head: None,
         }
+    }
+
+    /// Replace a URL YouTube stops accepting with one from `refresher` (and get one ahead of the
+    /// end of the saved audio of a long track).
+    pub fn with_refresher(mut self, refresher: Option<Refresher>) -> Self {
+        self.req.refresh.refresher = refresher;
+        self
     }
 
     /// Serve the first bytes from `head` (a prefetched head of this exact stream).
@@ -1076,6 +1186,7 @@ mod tests {
                 len: 1_000,
                 timeouts: Timeouts::default(),
                 opened: Arc::default(),
+                refresh: UrlRefresh::default(),
             },
             0,
             None,
@@ -1334,6 +1445,86 @@ mod tests {
         HeadFile { path, len: len as u64 }
     }
 
+    /// A refresher that answers `url` and counts its calls.
+    fn refresher_to(url: &str) -> (Refresher, Arc<AtomicU32>) {
+        let calls = Arc::new(AtomicU32::new(0));
+        let (url, counted) = (url.to_owned(), calls.clone());
+        let r: Refresher = Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let url = url.clone();
+            Box::pin(async move { Ok((url, HeaderMap::new())) })
+        });
+        (r, calls)
+    }
+
+    /// The saved start plays, the URL for the rest is refused (403): a new URL is fetched and the
+    /// track goes on at the exact byte.
+    #[tokio::test]
+    async fn a_refused_url_is_replaced_and_the_track_goes_on() {
+        const SIZE: usize = 300_000;
+        let (stale, stale_server) = start(SIZE).await;
+        *stale_server.refuse_after.lock().unwrap() = Some(0);
+        let (fresh, fresh_server) = start(SIZE).await;
+        let head = head_of(&fresh_server.data, 100_000);
+        let (refresher, calls) = refresher_to(&fresh);
+        let mut src = request(&stale, SIZE as u64)
+            .with_head(Some(head.clone()))
+            .with_refresher(Some(refresher))
+            .source()
+            .await
+            .unwrap();
+        let mut all = Vec::new();
+        src.read_to_end(&mut all).await.unwrap();
+        assert_eq!(all, *fresh_server.data);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(ranges(&stale_server).len(), 1, "the old URL was tried once");
+        assert_eq!(ranges(&fresh_server), vec![format!("bytes=100000-{}", SIZE - 1)]);
+
+        // Without a refresher the refusal is an error, as before.
+        let mut src = request(&stale, SIZE as u64).with_head(Some(head.clone())).source().await.unwrap();
+        let mut all = Vec::new();
+        assert!(src.read_to_end(&mut all).await.is_err());
+        let _ = std::fs::remove_file(head.path);
+    }
+
+    /// A long track (only its start saved) gets a fresh URL ahead of the end of the saved audio,
+    /// without touching the old one, so the rest never meets a refusal.
+    #[tokio::test]
+    async fn a_long_track_gets_a_url_ahead_of_its_saved_end() {
+        const SIZE: usize = 3_000_000;
+        let (stale, stale_server) = start(SIZE).await;
+        *stale_server.refuse_after.lock().unwrap() = Some(0);
+        let (fresh, fresh_server) = start(SIZE).await;
+        let head = head_of(&fresh_server.data, 2_000_000);
+        let (refresher, calls) = refresher_to(&fresh);
+        let mut src = request(&stale, SIZE as u64)
+            .with_head(Some(head.clone()))
+            .with_refresher(Some(refresher))
+            .source()
+            .await
+            .unwrap();
+        // Far from the end of the saved part: nothing yet.
+        let mut some = vec![0u8; 500_000];
+        src.read_exact(&mut some).await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        // Within the last minute of it: the new URL is fetched in the background.
+        let mut more = vec![0u8; 400_000];
+        src.read_exact(&mut more).await.unwrap();
+        for _ in 0..50 {
+            if calls.load(Ordering::SeqCst) == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let mut rest = Vec::new();
+        src.read_to_end(&mut rest).await.unwrap();
+        assert_eq!(rest, fresh_server.data[900_000..]);
+        assert!(ranges(&stale_server).is_empty(), "the old URL was never used");
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "once");
+        let _ = std::fs::remove_file(head.path);
+    }
+
     /// A whole saved track plays and seeks from its file alone: the URL is never used (it does
     /// not even exist, like the `lynx-local://` URL of a track with no stream URL).
     #[tokio::test]
@@ -1590,7 +1781,7 @@ mod tests {
             stream.is_opus,
             stream.available_at
         );
-        let input = super::super::playback::http_input(http, &stream, None);
+        let input = super::super::playback::http_input(http, &stream, None, None);
         assert!(matches!(input, Input::Lazy(_)));
 
         let t = Instant::now();

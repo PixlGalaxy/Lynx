@@ -1319,7 +1319,8 @@ impl Player {
                 None => None,
             };
             let from = if head.is_some() { HeadFrom::Disk } else { HeadFrom::Net };
-            (http_input(self.deps.http.clone(), &playable.stream, head), from)
+            let refresher = self.url_refresher(entry, playable);
+            (http_input(self.deps.http.clone(), &playable.stream, head, refresher), from)
         };
         let call = self.call.clone();
         let handle = match tokio::time::timeout(VOICE_TIMEOUT, call.lock()).await {
@@ -1608,6 +1609,26 @@ impl Player {
             procs.kill_track(g, c, uid).await;
             dirs.remove_track(g, c, uid).await;
         });
+    }
+
+    /// How the playing track gets a new URL of the same encode when YouTube stops accepting its
+    /// URL (YouTube videos only).
+    fn url_refresher(&self, entry: &Entry, playable: &Playable) -> Option<crate::player::http_seek::Refresher> {
+        let id = playable.played_youtube_id.clone()?;
+        let len = crate::player::playback::content_length(&playable.stream.url)?;
+        let (sources, owner) = (self.deps.sources.clone(), self.owner(Some(entry.uid)));
+        Some(Arc::new(move || {
+            let (sources, owner, id) = (sources.clone(), owner.clone(), id.clone());
+            Box::pin(async move {
+                let s = sources.fresh_stream(&id, &owner).await.map_err(std::io::Error::other)?;
+                match crate::player::playback::content_length(&s.url) {
+                    Some(n) if n == len => Ok((s.url.clone(), crate::player::playback::stream_headers(&s))),
+                    other => Err(std::io::Error::other(format!(
+                        "the new URL is another encode ({other:?} bytes instead of {len})"
+                    ))),
+                }
+            })
+        }))
     }
 
     /// The channel's saved track audio.

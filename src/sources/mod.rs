@@ -712,6 +712,13 @@ impl Sources {
         }
     }
 
+    /// A new stream URL for video `id` (never the cached one): what a playing track switches to
+    /// when YouTube stops accepting its URL.
+    pub async fn fresh_stream(&self, id: &str, owner: &ProcOwner) -> SourceResult<StreamInfo> {
+        self.inner.ytdlp.invalidate(id);
+        self.youtube_stream(id, owner).await.map(|(s, _)| s)
+    }
+
     async fn youtube_stream(&self, id: &str, owner: &ProcOwner) -> SourceResult<(StreamInfo, ResolveStats)> {
         self.inner.ytdlp.resolve_stream_stats(&watch_url(id), id, owner).await
     }
