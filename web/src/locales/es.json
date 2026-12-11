@@ -672,7 +672,8 @@
         "cubes": "Cubos",
         "rising": "Ascenso",
         "bubbles": "Burbujas",
-        "slide": "Paneles"
+        "slide": "Paneles",
+        "photo": "Personalizado"
       },
       "intensity": "Intensidad",
       "intensities": {
@@ -692,7 +693,27 @@
       },
       "cardsHint": "Con tarjetas de cristal el fondo se ve a través de ellas. Usa tu color de acento y sigue el tema claro u oscuro.",
       "plainHint": "Elige un estilo para ajustar su intensidad, movimiento y tarjetas.",
-      "reducedMotion": "Tu dispositivo pide reducir el movimiento, así que se queda quieto."
+      "reducedMotion": "Tu dispositivo pide reducir el movimiento, así que se queda quieto.",
+      "photo": {
+        "title": "Personalizado",
+        "drop": "Suelta una imagen aquí",
+        "choose": "Elegir imagen",
+        "change": "Cambiar",
+        "remove": "Quitar",
+        "processing": "Preparando la imagen…",
+        "none": "Aún no hay una imagen en este dispositivo. Elige una para verla detrás del panel.",
+        "local": "Se guarda solo en este dispositivo; nunca se sube.",
+        "otherDevices": "Otros dispositivos: {{style}}",
+        "animated": "GIF animado",
+        "errors": {
+          "type": "Ese tipo de archivo no es compatible. Usa una imagen JPEG, PNG, WebP, AVIF o GIF.",
+          "size": "Ese archivo pasa de 20 MB. Elige una imagen más pequeña.",
+          "gifSize": "Los GIF animados se guardan tal cual, así que pueden pesar como máximo 8 MB. Este es demasiado grande.",
+          "decode": "No se pudo leer esta imagen. Prueba con otra.",
+          "save": "No se pudo guardar la imagen en este dispositivo (el almacenamiento puede estar lleno o bloqueado).",
+          "unavailable": "Este dispositivo no puede guardar una imagen aquí."
+        }
+      }
     },
     "language": "Idioma",
     "privacy": "Privacidad",

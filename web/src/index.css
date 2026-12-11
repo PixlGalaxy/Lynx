@@ -1207,20 +1207,158 @@ html {
 }
 
 /*
- * Theme switch over an animated background (appearance.ts `applyTheme`): the colours fade instead of
- * the circular reveal, which would freeze the background under a snapshot of the page.
+ * Custom (style id `photo`): the user's own image (PhotoLayer.tsx; kept only in this device's IndexedDB), covering
+ * the page and dimmed towards the theme background (--bg, so text stays readable in light and dark)
+ * with a blur, both set by the intensity. Animated: a very slow Ken Burns pan and zoom (transform
+ * only); still or reduced motion: at rest. Device-local, never synced (appearance.ts). Until React has read the photo (theme.js cannot reach
+ * IndexedDB) the page is the plain --bg, and the image fades in once decoded.
  */
-:root.theme-fade,
+:root {
+  --ph-dim: 0.5;
+  --ph-blur: 4px;
+}
+.dark {
+  --ph-dim: 0.55;
+}
+:root[data-bg-intensity='subtle'] {
+  --ph-dim: 0.74;
+  --ph-blur: 14px;
+}
+.dark[data-bg-intensity='subtle'] {
+  --ph-dim: 0.78;
+}
+:root[data-bg-intensity='bold'] {
+  --ph-dim: 0.12;
+  --ph-blur: 0px;
+}
+.dark[data-bg-intensity='bold'] {
+  --ph-dim: 0.18;
+}
+.photo-layer {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background-color: var(--bg);
+}
+.photo-layer img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  opacity: 0;
+  /* A little over the edges, so the blur never shows a soft border. */
+  transform: scale(1.06);
+  filter: blur(var(--ph-blur));
+  transition: opacity 0.6s ease;
+  animation: photo-ken-burns 80s ease-in-out infinite alternate;
+  will-change: transform;
+}
+.photo-layer img.ready {
+  opacity: 1;
+}
+.photo-layer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-color: var(--bg);
+  opacity: var(--ph-dim);
+}
+@keyframes photo-ken-burns {
+  from {
+    transform: scale(1.08) translate3d(-1.5%, -1%, 0);
+  }
+  to {
+    transform: scale(1.2) translate3d(1.5%, 1.2%, 0);
+  }
+}
+.photo-layer-mini {
+  position: absolute;
+  --ph-blur-mini: calc(var(--ph-blur) * 0.3);
+}
+.photo-layer-mini img {
+  animation: none;
+  filter: blur(var(--ph-blur-mini));
+}
+.photo-layer-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-muted);
+  background-color: var(--bg);
+  background-image: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, currentColor 10%, transparent) 0 1px,
+    transparent 1px 7px
+  );
+}
+.photo-layer-empty::after {
+  content: none;
+}
+:root[data-bg-motion='still'] .photo-layer img {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .photo-layer img {
+    animation: none;
+    transition: none;
+  }
+}
+
+/*
+ * Theme switch over an animated background (appearance.ts `applyTheme`): the colours fade instead of
+ * the circular reveal, which would freeze the background under a snapshot of the page. Only the six
+ * theme colours are transitioned, once, on <html> (registered below so they can be interpolated);
+ * every element reads them, so the whole panel fades with one transition instead of thousands.
+ */
+@property --bg {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #0a0c10;
+}
+@property --surface {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #11141a;
+}
+@property --surface-2 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #171b23;
+}
+@property --line {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #232833;
+}
+@property --fg {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #e6e8ee;
+}
+@property --muted {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #8a92a6;
+}
+/* Elements' own colour transitions (hover states...) would chase every step of the fade and lag
+   behind it: off for its length, so everything follows the one fade together. */
 :root.theme-fade *,
-:root.theme-fade::before,
-:root.theme-fade::after {
+:root.theme-fade *::before,
+:root.theme-fade *::after {
+  transition: none !important;
+}
+:root.theme-fade {
   transition:
-    background-color 0.7s ease,
-    border-color 0.7s ease,
-    color 0.7s ease,
-    fill 0.7s ease,
-    stroke 0.7s ease,
-    opacity 0.7s ease !important;
+    --bg 0.5s ease,
+    --surface 0.5s ease,
+    --surface-2 0.5s ease,
+    --line 0.5s ease,
+    --fg 0.5s ease,
+    --muted 0.5s ease;
 }
 
 /* Still: the same pattern, at rest. Reduced motion: nothing moves anywhere, previews included. */

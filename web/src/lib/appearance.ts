@@ -1,8 +1,24 @@
 // Panel appearance: theme mode (light / dark / system), accent palette and background. The server
 // keeps them in the user's prefs (`/api/me/prefs`) so they follow the user across devices;
 // localStorage is only a first-paint cache read by public/theme.js before React loads.
+//
+// The background has a device-local layer on top: the Custom override (the user's own photo, lib/
+// photo.ts), kept per Discord user in localStorage and never sent to the server. What is painted is
+// the synced background with the override resolved on it (background.ts `resolveBackground`).
 
-import { backgroundAttrs, DEFAULT_BACKGROUND, isPlain, parseBackground, type Background } from './background'
+import {
+  backgroundAttrs,
+  DEFAULT_BACKGROUND,
+  isPlain,
+  parseBackground,
+  parseLocalBackground,
+  resolveBackground,
+  type Background,
+  type LocalBackground,
+  type PhotoPresence,
+  type ShownBackground,
+} from './background'
+import { getPhotoState, loadPhoto, setPhotoOwner, watchPhoto } from './photo'
 
 export const THEMES = ['light', 'dark', 'system'] as const
 export type ThemeMode = (typeof THEMES)[number]
@@ -48,6 +64,9 @@ export const isAccentId = (v: unknown): v is AccentId => ACCENTS.some((a) => a.i
 const THEME_KEY = 'lynx:theme'
 const ACCENT_KEY = 'lynx:accent'
 const BG_KEY = 'lynx:bg'
+/** This device's Custom override of a user (`lynx:bg-local:<user id>`), and whose theme.js reads. */
+const LOCAL_KEY = 'lynx:bg-local:'
+const LOCAL_USER_KEY = 'lynx:bg-local-user'
 
 function store(key: string, value: string) {
   try {
@@ -83,6 +102,10 @@ const media = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-colo
 let mode: ThemeMode = isThemeMode(load(THEME_KEY)) ? (load(THEME_KEY) as ThemeMode) : DEFAULT_THEME
 let accent: AccentId = isAccentId(load(ACCENT_KEY)) ? (load(ACCENT_KEY) as AccentId) : DEFAULT_ACCENT
 let background: Background = parseBackground(load(BG_KEY)) ?? DEFAULT_BACKGROUND
+let localUser: string | null = null
+// Until the user is known, the override of whoever signed in last here (as public/theme.js paints it).
+let local: LocalBackground | null = parseLocalBackground(load(LOCAL_KEY + (load(LOCAL_USER_KEY) ?? '')))
+let shown: ShownBackground = background
 
 function paintTheme() {
   const dark = mode === 'system' ? (media?.matches ?? true) : mode === 'dark'
@@ -101,9 +124,17 @@ export function getTheme(): ThemeMode {
 export function getAccent(): AccentId {
   return accent
 }
-/** Background choice; `style: 'none'` is the plain default. */
+/** The synced background (the server pref); `style: 'none'` is the plain default. */
 export function getBackground(): Background {
   return background
+}
+/** This device's Custom override for the signed-in user, null when never picked here. */
+export function getLocalBackground(): LocalBackground | null {
+  return local
+}
+/** What this device shows: the synced background, or Custom while its override is on and the photo is here. */
+export function getShownBackground(): ShownBackground {
+  return shown
 }
 export function isDark(): boolean {
   return document.documentElement.classList.contains('dark')
@@ -119,7 +150,7 @@ type ViewTransitionDoc = Document & {
  * it, or when the user prefers reduced motion, it switches at once.
  */
 /** Length of the colour fade of a theme switch over an animated background (index.css matches it). */
-const THEME_FADE_MS = 700
+const THEME_FADE_MS = 500
 let fadeTimer = 0
 
 export function applyTheme(next: ThemeMode, origin?: { x: number; y: number }) {
@@ -139,7 +170,7 @@ export function applyTheme(next: ThemeMode, origin?: { x: number; y: number }) {
   }
   // An animated background would freeze under the reveal (a View Transition animates a snapshot of
   // the page): fade the colours instead, so it keeps moving (`.theme-fade` in index.css).
-  if (!isPlain(background) && background.motion === 'animated') {
+  if (!isPlain(shown) && shown.motion === 'animated') {
     const root = document.documentElement
     root.classList.add('theme-fade')
     update()
@@ -178,17 +209,57 @@ export function applyAccent(next: AccentId) {
   notify()
 }
 
-/** Show a background (data attributes on <html>, read by the CSS in index.css) and cache it. */
+function photoPresence(): PhotoPresence {
+  const p = getPhotoState()
+  if (p.status !== 'ready') return 'unknown'
+  return p.photo ? 'yes' : 'no'
+}
+
+/** Resolve what is shown and paint it (data attributes on <html>, read by the CSS in index.css). */
+function paintBackground() {
+  if (local?.on) loadPhoto()
+  const next = resolveBackground(background, local, photoPresence())
+  const changed = JSON.stringify(next) !== JSON.stringify(shown)
+  if (changed) shown = next
+  const root = document.documentElement
+  for (const [name, value] of Object.entries(backgroundAttrs(shown))) {
+    if (value === null) root.removeAttribute(name)
+    else if (root.getAttribute(name) !== value) root.setAttribute(name, value)
+  }
+  return changed
+}
+// The photo was read, picked or removed: Custom shows, or falls back to the synced background.
+watchPhoto(() => {
+  if (paintBackground()) notify()
+})
+
+/** Set the synced background (from the server or picked here) and cache it. */
 export function applyBackground(next: Background) {
   background = next
   // The plain default with untouched options is not cached at all, like before backgrounds existed.
   if (isPlain(next) && JSON.stringify(next) === JSON.stringify(DEFAULT_BACKGROUND)) forget(BG_KEY)
   else store(BG_KEY, JSON.stringify(next))
-  const root = document.documentElement
-  for (const [name, value] of Object.entries(backgroundAttrs(next))) {
-    if (value === null) root.removeAttribute(name)
-    else root.setAttribute(name, value)
-  }
+  paintBackground()
+  notify()
+}
+
+/** The signed-in Discord user: whose Custom override and photo this device uses. */
+export function setAppearanceUser(userId: string) {
+  if (userId === localUser) return
+  localUser = userId
+  store(LOCAL_USER_KEY, userId)
+  local = parseLocalBackground(load(LOCAL_KEY + userId))
+  setPhotoOwner(userId)
+  paintBackground()
+  notify()
+}
+
+/** Change this device's Custom override (turn it on / off, or its options). Never sent to the server. */
+export function applyLocalBackground(next: LocalBackground) {
+  if (!localUser) return
+  local = next
+  store(LOCAL_KEY + localUser, JSON.stringify(next))
+  paintBackground()
   notify()
 }
 

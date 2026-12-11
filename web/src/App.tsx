@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useBackground } from './components/BackgroundPicker'
+import { useShownBackground } from './components/BackgroundPicker'
 import { LynxFlight } from './components/LynxFlight'
+import { PhotoLayer } from './components/PhotoLayer'
 import { PipView } from './components/PipView'
 import { isShapeStyle, ShapesLayer } from './components/ShapesLayer'
 import { ReconnectingOverlay } from './components/Reconnecting'
 import { readTab, Shell, type TabId } from './components/Shell'
 import { api, setReauthHandler, setUnauthorizedHandler } from './lib/api'
-import { applySaved } from './lib/appearance'
+import { applySaved, setAppearanceUser } from './lib/appearance'
 import { connect, isInsideDiscord, LoginError, reauthenticate, type Connection, type LoginStep } from './lib/discord'
 import { errorMessage } from './lib/format'
 import { useBackendHealth } from './lib/health'
 import i18n, { DEFAULT_LANGUAGE, matchLanguage, setDocumentLanguage } from './lib/i18n'
 import { useCompactLayout } from './lib/layout'
-import { LynxProvider } from './lib/lynx'
+import { LynxProvider, useLynx } from './lib/lynx'
 import { ConnectingScreen, NoGuildScreen, OutsideDiscordScreen, SessionExpiredScreen } from './screens/Gate'
 
 type Phase =
@@ -42,11 +43,15 @@ function Panel() {
   const compact = useCompactLayout()
   const [tab, setTab] = useState<TabId>(readTab)
   const { online } = useBackendHealth()
-  const background = useBackground()
+  const background = useShownBackground()
+  const { user } = useLynx()
+  // The Custom background (override and photo) is kept per Discord user on this device.
+  useEffect(() => setAppearanceUser(user.id), [user.id])
   return (
     <>
-      {/* The Lynx and shape backgrounds need elements; the other styles are CSS layers of <html>. */}
+      {/* The Lynx, shape and photo backgrounds need elements; the other styles are CSS layers of <html>. */}
       {background.style === 'lynx' && !compact && <LynxFlight />}
+      {background.style === 'photo' && !compact && <PhotoLayer />}
       {isShapeStyle(background.style) && !compact && <ShapesLayer style={background.style} />}
       <div inert={!online}>{compact ? <PipView tab={tab} /> : <Shell tab={tab} onTab={setTab} />}</div>
       {!online && <ReconnectingOverlay compact={compact} />}

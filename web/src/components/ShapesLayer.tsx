@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import type { BgStyle } from '../lib/background'
+import type { ShownStyle } from '../lib/background'
 
 // Backgrounds made of elements, after the ones on fabriziogamboa.com (`.shapes` in index.css):
 // cubes growing and spinning out of a few points (Home), squares rising into circles (About), bubbles
@@ -8,7 +8,7 @@ import type { BgStyle } from '../lib/background'
 
 export const SHAPE_STYLES = ['cubes', 'rising', 'bubbles', 'slide'] as const
 export type ShapeStyle = (typeof SHAPE_STYLES)[number]
-export const isShapeStyle = (s: BgStyle): s is ShapeStyle => (SHAPE_STYLES as readonly string[]).includes(s)
+export const isShapeStyle = (s: ShownStyle): s is ShapeStyle => (SHAPE_STYLES as readonly string[]).includes(s)
 
 type Item = CSSProperties & Record<`--${string}`, string | number>
 

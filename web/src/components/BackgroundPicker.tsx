@@ -1,24 +1,56 @@
-import { Check, ChevronLeft, ChevronRight, X } from 'lucide-react'
-import { forwardRef, useSyncExternalStore, type ReactNode } from 'react'
+import { Check, ChevronLeft, ChevronRight, ImagePlus, X } from 'lucide-react'
+import { forwardRef, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { applyBackground, getBackground, onAppearanceChange } from '../lib/appearance'
+import {
+  applyBackground,
+  applyLocalBackground,
+  getBackground,
+  getLocalBackground,
+  getShownBackground,
+  onAppearanceChange,
+} from '../lib/appearance'
 import {
   BG_CARDS,
   BG_INTENSITIES,
   BG_MOTIONS,
-  BG_STYLES,
   DEFAULT_BACKGROUND,
+  PHOTO_STYLE,
+  PICKER_STYLES,
+  pickedStyle,
+  turnLocalOn,
   type Background,
-  type BgStyle,
+  type LocalBackground,
+  type ShownBackground,
+  type ShownStyle,
 } from '../lib/background'
 import { cx } from '../lib/format'
+import { choosePhoto, formatBytes, PHOTO_TYPES, PhotoError, removePhoto, type PhotoErrorCode } from '../lib/photo'
 import { LynxFlight } from './LynxFlight'
+import { PhotoLayer, usePhoto } from './PhotoLayer'
 import { isShapeStyle, ShapesLayer } from './ShapesLayer'
-import { IconButton, Segmented } from './ui'
+import { Button, IconButton, Segmented } from './ui'
 
-/** Current background choice, re-rendering when it changes. */
+/** The synced background (the user's server pref), re-rendering when it changes. */
 export function useBackground(): Background {
   return useSyncExternalStore(onAppearanceChange, getBackground)
+}
+
+/** This device's Custom override, re-rendering when it changes. */
+export function useLocalBackground(): LocalBackground | null {
+  return useSyncExternalStore(onAppearanceChange, getLocalBackground)
+}
+
+/** What this device shows (the synced background, or Custom while it is on here and the photo is there). */
+export function useShownBackground(): ShownBackground {
+  return useSyncExternalStore(onAppearanceChange, getShownBackground)
+}
+
+/** What is picked on this device: Custom with its own options while its override is on, else the synced one. */
+function usePicked(): ShownBackground {
+  const synced = useBackground()
+  const local = useLocalBackground()
+  if (pickedStyle(synced, local) !== PHOTO_STYLE || !local) return synced
+  return { style: PHOTO_STYLE, intensity: local.intensity, motion: local.motion, cards: local.cards }
 }
 
 /** A matching media query, live. */
@@ -33,19 +65,41 @@ export function useMedia(query: string): boolean {
   )
 }
 
-/** Apply a change at once and save it to the user's prefs (the plain default is saved as null). */
+/** Apply a change to the synced background at once and save it to the user's prefs (the plain default is saved as null). */
 function update(patch: Partial<Background>, save: (bg: Background | null) => void) {
   const next = { ...getBackground(), ...patch }
   applyBackground(next)
   save(JSON.stringify(next) === JSON.stringify(DEFAULT_BACKGROUND) ? null : next)
 }
 
+/**
+ * Pick a style. Custom only turns this device's override on (nothing is saved on the server); any
+ * other style turns it off here (the photo stays stored) and is saved, so it shows on every device.
+ */
+function pick(style: ShownStyle, save: (bg: Background | null) => void) {
+  const local = getLocalBackground()
+  if (style === PHOTO_STYLE) {
+    applyLocalBackground(turnLocalOn(getBackground(), local))
+    return
+  }
+  if (local?.on) applyLocalBackground({ ...local, on: false })
+  update({ style }, save)
+}
+
+/** Change an option of what is picked: Custom's stay on this device, the synced style's are saved. */
+function setOption(patch: Partial<Omit<Background, 'style'>>, save: (bg: Background | null) => void) {
+  const local = getLocalBackground()
+  if (local?.on) applyLocalBackground({ ...local, ...patch })
+  else update(patch, save)
+}
+
 /** A background drawn small (the same CSS layers as the page, see index.css). */
-function Swatch({ style, className }: { style: BgStyle; className?: string }) {
+function Swatch({ style, className }: { style: ShownStyle; className?: string }) {
   return (
     <span aria-hidden className={cx('lynx-bg block', className)} data-bg={style}>
       {style === 'lynx' && <LynxFlight mini />}
       {isShapeStyle(style) && <ShapesLayer style={style} mini />}
+      {style === 'photo' && <PhotoLayer mini />}
     </span>
   )
 }
@@ -54,7 +108,7 @@ function Swatch({ style, className }: { style: BgStyle; className?: string }) {
 export const BackgroundRow = forwardRef<HTMLButtonElement, { open: boolean; docked: boolean; onToggle: () => void }>(
   function BackgroundRow({ open, docked, onToggle }, ref) {
     const { t } = useTranslation()
-    const bg = useBackground()
+    const bg = usePicked()
     return (
       <button
         ref={ref}
@@ -97,6 +151,121 @@ function OptionRow({ label, children }: { label: string; children: ReactNode }) 
 }
 
 /**
+ * The custom background's image (style `photo`): pick or drop one, see it, change or remove it. It is
+ * processed and kept only on this device (lib/photo.ts), never uploaded.
+ */
+function PhotoBlock({ underneath }: { underneath: string }) {
+  const { t } = useTranslation()
+  const { status, photo, url } = usePhoto()
+  const input = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<PhotoErrorCode | null>(null)
+  const [over, setOver] = useState(false)
+
+  const take = async (file: File | undefined) => {
+    if (!file || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await choosePhoto(file)
+    } catch (e) {
+      setError(e instanceof PhotoError ? e.code : 'decode')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const browse = () => input.current?.click()
+  const drop = (e: DragEvent) => {
+    e.preventDefault()
+    setOver(false)
+    void take(e.dataTransfer.files[0])
+  }
+  const dragOver = (e: DragEvent) => {
+    if (!Array.from(e.dataTransfer.types).includes('Files')) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+    setOver(true)
+  }
+
+  return (
+    <div
+      onDragOver={dragOver}
+      onDragLeave={() => setOver(false)}
+      onDrop={drop}
+      aria-label={t('account.background.photo.title')}
+      role="group"
+      className={cx(
+        'space-y-2.5 rounded-xl border-2 border-dashed p-3 transition-colors',
+        over ? 'border-accent-500 bg-accent-500/10' : 'border-line',
+      )}
+    >
+      <input
+        ref={input}
+        type="file"
+        accept={PHOTO_TYPES.join(',')}
+        className="hidden"
+        onChange={(e) => {
+          void take(e.target.files?.[0])
+          e.target.value = ''
+        }}
+      />
+      {photo && url ? (
+        <div className="flex items-center gap-3">
+          <img src={url} alt="" className="h-14 w-20 shrink-0 rounded-lg border border-line object-cover" />
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="truncate text-xs text-muted">
+              <span className="font-medium text-fg">
+                {photo.width} × {photo.height}
+              </span>
+              {' · '}
+              {formatBytes(photo.size)}
+              {photo.type === 'image/gif' && <> · {t('account.background.photo.animated')}</>}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <Button size="xs" onClick={browse} loading={busy}>
+                {t('account.background.photo.change')}
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setError(null)
+                  // Back to the synced background; the next Custom pick starts without a photo.
+                  const local = getLocalBackground()
+                  if (local?.on) applyLocalBackground({ ...local, on: false })
+                  void removePhoto()
+                }}
+              >
+                {t('account.background.photo.remove')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center gap-2 py-1 text-center">
+          <ImagePlus size={22} strokeWidth={1.75} className="text-muted" />
+          <p className="text-xs text-muted">
+            {status === 'ready' ? t('account.background.photo.none') : t('account.background.photo.drop')}
+          </p>
+          <Button size="xs" variant="primary" onClick={browse} loading={busy || status !== 'ready'}>
+            {t('account.background.photo.choose')}
+          </Button>
+        </div>
+      )}
+      {busy && <p className="text-xs text-muted">{t('account.background.photo.processing')}</p>}
+      {error && (
+        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+          {t(`account.background.photo.errors.${error}`)}
+        </p>
+      )}
+      <p className="text-xs text-muted">{t('account.background.photo.local')}</p>
+      <p className="text-xs text-muted">{underneath}</p>
+    </div>
+  )
+}
+
+/**
  * Background options: style tiles (live previews), intensity, motion and cards. `docked`: its own
  * panel left of the account drawer, with a close button; otherwise a second view inside the drawer,
  * with a back button.
@@ -111,7 +280,8 @@ export function BackgroundOptions({
   save: (bg: Background | null) => void
 }) {
   const { t } = useTranslation()
-  const bg = useBackground()
+  const bg = usePicked()
+  const synced = useBackground()
   const reduced = useMedia('(prefers-reduced-motion: reduce)')
   const plain = bg.style === 'none'
   const title = t('account.background.title')
@@ -133,7 +303,7 @@ export function BackgroundOptions({
       <div className="space-y-5 overflow-y-auto overscroll-contain px-4 py-4">
         <Group title={t('account.background.style')}>
           <div className="grid grid-cols-4 gap-2.5 min-[50rem]:grid-cols-3" role="radiogroup" aria-label={t('account.background.style')}>
-            {BG_STYLES.map((s) => {
+            {PICKER_STYLES.map((s) => {
               const selected = s === bg.style
               const label = t(`account.background.styles.${s}`)
               return (
@@ -142,7 +312,7 @@ export function BackgroundOptions({
                   type="button"
                   role="radio"
                   aria-checked={selected}
-                  onClick={() => update({ style: s }, save)}
+                  onClick={() => pick(s, save)}
                   className="group flex flex-col items-center gap-1.5 text-xs font-medium"
                 >
                   <span
@@ -164,6 +334,11 @@ export function BackgroundOptions({
             })}
           </div>
         </Group>
+        {bg.style === PHOTO_STYLE && (
+          <PhotoBlock
+            underneath={t('account.background.photo.otherDevices', { style: t(`account.background.styles.${synced.style}`) })}
+          />
+        )}
         <div className="space-y-3">
           <OptionRow label={t('account.background.intensity')}>
             <Segmented
@@ -171,7 +346,7 @@ export function BackgroundOptions({
               value={bg.intensity}
               disabled={plain}
               options={BG_INTENSITIES.map((v) => ({ value: v, label: t(`account.background.intensities.${v}`) }))}
-              onChange={(intensity) => update({ intensity }, save)}
+              onChange={(intensity) => setOption({ intensity }, save)}
             />
           </OptionRow>
           <OptionRow label={t('account.background.motion')}>
@@ -180,7 +355,7 @@ export function BackgroundOptions({
               value={bg.motion}
               disabled={plain}
               options={BG_MOTIONS.map((v) => ({ value: v, label: t(`account.background.motions.${v}`) }))}
-              onChange={(motion) => update({ motion }, save)}
+              onChange={(motion) => setOption({ motion }, save)}
             />
           </OptionRow>
           <OptionRow label={t('account.background.cards')}>
@@ -189,7 +364,7 @@ export function BackgroundOptions({
               value={bg.cards}
               disabled={plain}
               options={BG_CARDS.map((v) => ({ value: v, label: t(`account.background.cardsOptions.${v}`) }))}
-              onChange={(cards) => update({ cards }, save)}
+              onChange={(cards) => setOption({ cards }, save)}
             />
           </OptionRow>
           <p className="text-xs leading-relaxed text-muted">
