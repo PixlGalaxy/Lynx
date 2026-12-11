@@ -68,6 +68,9 @@ pub struct Config {
     pub empty_channel_timeout_secs: u64,
     pub max_concurrent_extractions: usize,
     pub stream_cache_max_mb: u64,
+    /// Cap for saving track audio, all channels and bots together, in megabits per second
+    /// (`DOWNLOAD_LIMIT_MBPS`, default 100). 0: no cap. Playback itself is paced by the audio.
+    pub download_limit_mbps: u64,
     /// Upcoming tracks each player prepares ahead (stream URL plus the first ~10 s of audio on
     /// disk), so skipping several tracks still starts at once. 0 turns prefetching off.
     pub prefetch_tracks: usize,
@@ -145,6 +148,7 @@ impl Config {
             empty_channel_timeout_secs: parse_or("EMPTY_CHANNEL_TIMEOUT_SECS", 180)?,
             max_concurrent_extractions: parse_or("MAX_CONCURRENT_EXTRACTIONS", 8)?,
             stream_cache_max_mb: parse_or("STREAM_CACHE_MAX_MB", 10240)?,
+            download_limit_mbps: parse_or("DOWNLOAD_LIMIT_MBPS", 100)?,
             prefetch_tracks: parse_or::<usize>("PREFETCH_TRACKS", DEFAULT_PREFETCH_TRACKS)?.min(MAX_PREFETCH_TRACKS),
             cache_ttl_days: parse_or("CACHE_TTL_DAYS", 7)?,
             max_stored_playlists: parse_or("MAX_STORED_PLAYLISTS", 20)?,

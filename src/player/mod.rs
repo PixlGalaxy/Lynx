@@ -567,6 +567,7 @@ struct ManagerInner {
 
 impl PlayerManager {
     pub fn new(deps: PlayerDeps) -> Self {
+        let heads = heads::Heads::with_limit(deps.config.download_limit_mbps);
         Self {
             inner: Arc::new(ManagerInner {
                 deps: Arc::new(deps),
@@ -577,7 +578,7 @@ impl PlayerManager {
                 generation: AtomicU64::new(1),
                 appeared: Notify::new(),
                 jams: jam::Jams::new(),
-                heads: heads::Heads::new(),
+                heads,
             }),
         }
     }

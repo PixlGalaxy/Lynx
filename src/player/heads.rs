@@ -187,6 +187,8 @@ pub struct Heads {
 struct Inner {
     busy: Mutex<HashSet<PathBuf>>,
     downloads: Semaphore,
+    /// Speed cap shared by every download (`DOWNLOAD_LIMIT_MBPS`).
+    cap: Option<SpeedCap>,
 }
 
 impl Default for Inner {
@@ -194,6 +196,40 @@ impl Default for Inner {
         Self {
             busy: Mutex::default(),
             downloads: Semaphore::new(PARALLEL_DOWNLOADS),
+            cap: None,
+        }
+    }
+}
+
+/// At most `rate` bytes per second through every caller together. A caller takes its bytes at
+/// once and sleeps off the debt, so concurrent downloads share the rate.
+struct SpeedCap {
+    rate: f64,
+    /// Bytes that may pass now (negative: owed), as of the instant.
+    state: Mutex<(f64, tokio::time::Instant)>,
+}
+
+impl SpeedCap {
+    /// A cap of `mbps` megabits per second; None for 0 (no cap).
+    fn megabits(mbps: u64) -> Option<Self> {
+        (mbps > 0).then(|| Self {
+            rate: mbps as f64 * 1_000_000.0 / 8.0,
+            state: Mutex::new((0.0, tokio::time::Instant::now())),
+        })
+    }
+
+    async fn take(&self, n: usize) {
+        let wait = {
+            let mut s = self.state.lock().unwrap();
+            let now = tokio::time::Instant::now();
+            // A quarter second of unused rate may be spent at once.
+            s.0 = (s.0 + now.duration_since(s.1).as_secs_f64() * self.rate).min(self.rate / 4.0);
+            s.1 = now;
+            s.0 -= n as f64;
+            (s.0 < 0.0).then(|| Duration::from_secs_f64(-s.0 / self.rate))
+        };
+        if let Some(wait) = wait {
+            tokio::time::sleep(wait).await;
         }
     }
 }
@@ -212,6 +248,16 @@ pub enum Fetched {
 impl Heads {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Downloads capped at `mbps` megabits per second all together (0: no cap).
+    pub fn with_limit(mbps: u64) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                cap: SpeedCap::megabits(mbps),
+                ..Inner::default()
+            }),
+        }
     }
 
     /// Make sure the saved audio of `key` (the encode `stream` points at) is in `dir`: reuse it,
@@ -233,7 +279,7 @@ impl Heads {
         let _permit = self.inner.downloads.acquire().await.map_err(io::Error::other)?;
         let part = PathBuf::from(format!("{}.part", path.display()));
         let started = std::time::Instant::now();
-        let res = tokio::time::timeout(DOWNLOAD_TIMEOUT, download(client, stream, key.len, want, dir, &part)).await;
+        let res = tokio::time::timeout(DOWNLOAD_TIMEOUT, download(client, stream, key.len, want, dir, &part, self.inner.cap.as_ref())).await;
         let res = match res {
             Ok(r) => r,
             Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, format!("download took over {DOWNLOAD_TIMEOUT:?}"))),
@@ -287,7 +333,15 @@ async fn wait_until_available(stream: &StreamInfo) -> io::Result<()> {
 }
 
 /// `bytes=0-(n-1)` of the stream into `part`.
-async fn download(client: &Client, stream: &StreamInfo, total: u64, n: u64, dir: &Path, part: &PathBuf) -> io::Result<()> {
+async fn download(
+    client: &Client,
+    stream: &StreamInfo,
+    total: u64,
+    n: u64,
+    dir: &Path,
+    part: &PathBuf,
+    cap: Option<&SpeedCap>,
+) -> io::Result<()> {
     tokio::fs::create_dir_all(dir).await?;
     let mut body = fetch_range(
         client.clone(),
@@ -303,6 +357,9 @@ async fn download(client: &Client, stream: &StreamInfo, total: u64, n: u64, dir:
     while let Some(chunk) = body.next().await {
         let chunk = chunk?;
         let take = (n - written).min(chunk.len() as u64) as usize;
+        if let Some(cap) = cap {
+            cap.take(take).await;
+        }
         file.write_all(&chunk[..take]).await?;
         written += take as u64;
         if written >= n {
@@ -491,5 +548,36 @@ mod tests {
         assert!(lookup(&dir, &key).await.is_none());
         assert_eq!(server.ranges.lock().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 8 Mbit/s is 1 MB/s: 3 MB in pieces take about 3 s (less the quarter-second burst), and two
+    /// downloads at once share the same rate.
+    #[tokio::test(start_paused = true)]
+    async fn downloads_share_the_speed_cap() {
+        let cap = Arc::new(SpeedCap::megabits(8).unwrap());
+        let t = tokio::time::Instant::now();
+        for _ in 0..30 {
+            cap.take(100_000).await;
+        }
+        let one = t.elapsed();
+        assert!(one >= Duration::from_millis(2_700) && one <= Duration::from_millis(3_100), "{one:?}");
+
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let t = tokio::time::Instant::now();
+        let a = tokio::spawn({
+            let cap = cap.clone();
+            async move {
+                for _ in 0..15 {
+                    cap.take(100_000).await;
+                }
+            }
+        });
+        for _ in 0..15 {
+            cap.take(100_000).await;
+        }
+        a.await.unwrap();
+        let both = t.elapsed();
+        assert!(both >= Duration::from_millis(2_700) && both <= Duration::from_millis(3_200), "{both:?}");
+        assert!(SpeedCap::megabits(0).is_none());
     }
 }
