@@ -109,6 +109,32 @@ impl Deezer {
         Ok(out)
     }
 
+    /// Deezer's chart of genre `chart` (see [`chart_of`]): its most played tracks now, score 0..1
+    /// by rank.
+    pub async fn genre_chart(&self, chart: u64, limit: usize, c: &CancellationToken) -> Result<Vec<LfmTrack>, ApiError> {
+        let key = format!("chart|{chart}|{limit}");
+        if let Ok(Some(hit)) = self.inner.store.cache_get::<Vec<LfmTrack>>(CACHE_NS, &key).await {
+            return Ok(hit);
+        }
+        let top: List<Track> = self.get(&format!("{BASE}/chart/{chart}/tracks?limit={limit}"), c).await?;
+        let n = top.data.len().max(1) as f64;
+        let out: Vec<LfmTrack> = top
+            .data
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, t)| {
+                Some(LfmTrack {
+                    artist: t.artist?.name,
+                    title: t.title,
+                    duration_ms: (t.duration > 0).then_some(t.duration * 1000),
+                    score: 1.0 - 0.5 * i as f64 / n,
+                })
+            })
+            .collect();
+        let _ = self.inner.store.cache_put(CACHE_NS, &key, &out, RADIO_TTL.min(self.inner.ttl)).await;
+        Ok(out)
+    }
+
     /// Deezer's id of the artist named `name` (the same name, give or take spelling).
     async fn artist_id(&self, name: &str, c: &CancellationToken) -> Result<Option<u64>, ApiError> {
         let url = reqwest::Url::parse_with_params(&format!("{BASE}/search/artist"), &[("q", name), ("limit", "5")])
@@ -190,6 +216,34 @@ impl Deezer {
             }
         }
     }
+}
+
+/// Deezer's chart for a canonical genre, only where the chart is that genre (pop, rock, reggaeton,
+/// dance...). Finer genres (bachata, dubstep) have none: a broader chart would bring other music.
+pub fn chart_of(genre: &str) -> Option<u64> {
+    Some(match genre {
+        "pop" => 132,
+        "hip hop" => 116,
+        "reggaeton" => 122,
+        "rock" => 152,
+        "edm" | "house" => 113,
+        "r&b" => 165,
+        "alternative" | "indie" => 85,
+        "electronic" => 106,
+        "folk" => 466,
+        "reggae" => 144,
+        "jazz" => 129,
+        "classical" => 98,
+        "soundtrack" => 173,
+        "metal" => 464,
+        "soul" | "funk" => 169,
+        "blues" => 153,
+        "cumbia" => 71,
+        "children" => 95,
+        "latin" => 197,
+        "afrobeats" => 2,
+        _ => return None,
+    })
 }
 
 /// Tags of one Deezer genre name: "Rap/Hip Hop" -> rap, hip hop; "Latin Music" -> latin.
@@ -323,10 +377,27 @@ mod tests {
         assert!(!same_artist("KNo1", "Pixl"));
     }
 
+    #[test]
+    fn charts_only_for_their_own_genre() {
+        assert_eq!(chart_of("reggaeton"), Some(122));
+        assert_eq!(chart_of("house"), Some(113));
+        assert_eq!(chart_of("bachata"), None);
+        assert_eq!(chart_of("dubstep"), None);
+        for g in taxonomy::GENRES {
+            if let Some(id) = chart_of(g) {
+                assert!(id > 0, "{g}");
+            }
+        }
+    }
+
     /// Live: `cargo test -- --ignored live_deezer --nocapture`
     #[tokio::test]
     #[ignore]
     async fn live_deezer_related_artists() {
+        let dz0 = Deezer::new(reqwest::Client::new(), Store::open_in_memory().await.unwrap(), Duration::from_secs(60));
+        let chart = dz0.genre_chart(122, 10, &CancellationToken::new()).await.unwrap();
+        println!("reggaeton chart: {:?}", chart.iter().map(|t| (&t.artist, &t.title)).collect::<Vec<_>>());
+        assert!(chart.len() >= 5);
         let store = Store::open_in_memory().await.unwrap();
         let dz = Deezer::new(reqwest::Client::new(), store, Duration::from_secs(60));
         let tracks = dz.related_top_tracks("Noisestorm", 4, 2, &CancellationToken::new()).await.unwrap();

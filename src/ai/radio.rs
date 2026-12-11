@@ -16,7 +16,8 @@ use tracing::debug;
 
 use super::{
     candidates::{self, cid, Candidate, Filters, Source},
-    lastfm::{LastFm, LfmTrack},
+    deezer,
+    lastfm::LfmTrack,
     ollama::{LlmSlot, Ollama, Patience, SelectStage},
     queries, tagger,
     taste::{self, compute_vector},
@@ -157,10 +158,8 @@ pub(crate) async fn run(
 
     // --- Suggestions: like the favorites (every source), top tracks of the requested genres ----
     cands.extend(similar_candidates(e, req.owner_id, c).await?);
-    if let Some(lfm) = &e.lastfm {
-        if let Some(p) = prompt {
-            cands.extend(genre_candidates(lfm, &prompt_genres, Reason::matches_prompt(p), c).await?);
-        }
+    if let Some(p) = prompt {
+        cands.extend(genre_candidates(e, &prompt_genres, Reason::matches_prompt(p), c).await?);
     }
     rescore(&mut cands, &taste, &prompt_genres, cold, prompt.is_some());
     cands = candidates::filter_dedupe(cands, &filters);
@@ -583,31 +582,77 @@ fn plain_version(title: &str, duration_ms: Option<u64>) -> bool {
     !ODD.iter().any(|w| t.contains(w)) && !t.contains("mixmag") && !t.contains("interview")
 }
 
-/// Popular Last.fm tracks for the first requested genres (unresolved, like the similar ones).
+/// Popular tracks of the first requested genres, from every source set up: Last.fm's top tracks
+/// of the tag (with its key), ListenBrainz's radio of the genre (with its token: fine genres
+/// such as bachata or dubstep) and Deezer's chart of the genre (broad genres only, see
+/// [`deezer::chart_of`]). Unresolved, like the similar ones.
 async fn genre_candidates(
-    lfm: &LastFm,
+    e: &EngineInner,
     genres: &[&'static str],
     reason: Reason,
     c: &CancellationToken,
 ) -> Result<Vec<Candidate>, RadioError> {
     let mut out = Vec::new();
+    let mut found = (0usize, 0usize, 0usize);
     for (i, g) in genres.iter().take(3).enumerate() {
         let weight = 1.0 - 0.2 * i as f64;
-        for t in skip(lfm.tag_top_tracks(taxonomy::lastfm_tag(g), 25, c).await)? {
+        let mut add = |t: LfmTrack, origin: &'static str| {
             let mut cand = lfm_candidate(
                 t.artist,
                 t.title,
                 t.duration_ms,
                 weight * (0.5 + 0.5 * t.score),
                 reason.clone(),
-                "lastfm",
+                origin,
             );
             cand.source = Source::Prompt;
             cand.genres = vec![((*g).to_owned(), 1.0)];
             out.push(cand);
+        };
+        if let Some(lfm) = &e.lastfm {
+            for t in skip(lfm.tag_top_tracks(taxonomy::lastfm_tag(g), 25, c).await)? {
+                add(t, "lastfm");
+                found.0 += 1;
+            }
+        }
+        if let Some(lb) = &e.listenbrainz {
+            for t in skip(lb.tag_radio(musicbrainz_tag(g), c).await)?.into_iter().take(LB_TRACKS_PER_GENRE) {
+                add(t, "listenbrainz");
+                found.1 += 1;
+            }
+        }
+        if let (Some(dz), Some(chart)) = (&e.deezer, deezer::chart_of(g)) {
+            for t in skip(dz.genre_chart(chart, DEEZER_TRACKS_PER_GENRE, c).await)? {
+                add(t, "deezer");
+                found.2 += 1;
+            }
         }
     }
+    out.retain(|cand| plain_version(&cand.title, cand.duration_ms));
+    debug!(
+        lastfm = found.0,
+        listenbrainz = found.1,
+        deezer = found.2,
+        kept = out.len(),
+        "radio: tracks of the requested genres"
+    );
     Ok(out)
+}
+
+/// Tracks taken per requested genre from ListenBrainz and from Deezer's chart.
+const LB_TRACKS_PER_GENRE: usize = 25;
+const DEEZER_TRACKS_PER_GENRE: usize = 20;
+
+/// MusicBrainz's tag for a canonical genre (ListenBrainz radio prompts use them).
+fn musicbrainz_tag(genre: &str) -> &str {
+    match genre {
+        "rock en espanol" => "rock en español",
+        "latin trap" => "trap latino",
+        "brazilian funk" => "funk carioca",
+        "children" => "children's music",
+        "edm" => "electronic dance music",
+        other => other,
+    }
 }
 
 /// A failed lookup only drops that suggestion source; cancellation ends the job.

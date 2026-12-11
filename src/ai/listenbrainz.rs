@@ -73,8 +73,18 @@ impl ListenBrainz {
     /// mixed with less known ones). Score 0..1 by position. Empty when ListenBrainz does not know
     /// the artist.
     pub async fn artist_radio(&self, artist: &str, c: &CancellationToken) -> Result<Vec<LfmTrack>, ApiError> {
-        // The prompt syntax uses parentheses and colons; an artist name may not.
-        let name: String = artist
+        self.radio("artist", artist, "medium", c).await
+    }
+
+    /// LB Radio for a tag (MusicBrainz genre name). "easy" mode: tracks most tagged with it,
+    /// which stay in the genre (harder modes wander off).
+    pub async fn tag_radio(&self, tag: &str, c: &CancellationToken) -> Result<Vec<LfmTrack>, ApiError> {
+        self.radio("tag", tag, "easy", c).await
+    }
+
+    async fn radio(&self, kind: &str, value: &str, mode: &str, c: &CancellationToken) -> Result<Vec<LfmTrack>, ApiError> {
+        // The prompt syntax uses parentheses and colons; a name may not.
+        let name: String = value
             .chars()
             .map(|ch| if matches!(ch, '(' | ')' | ':' | '#') { ' ' } else { ch })
             .collect();
@@ -84,7 +94,7 @@ impl ListenBrainz {
         }
         let url = reqwest::Url::parse_with_params(
             &format!("{BASE}/explore/lb-radio"),
-            &[("prompt", format!("artist:({name})").as_str()), ("mode", "medium")],
+            &[("prompt", format!("{kind}:({name})").as_str()), ("mode", mode)],
         )
         .map_err(|e| ApiError::Api(e.to_string()))?;
         let Some(r): Option<RadioResp> = self.fetch(url.as_str(), c).await? else {
@@ -301,6 +311,9 @@ mod tests {
         }
         assert!(tracks.len() >= 10);
         assert!(lb.artist_radio("zzqx no such artist qqzz", &c).await.unwrap().is_empty());
+        let bachata = lb.tag_radio("bachata", &c).await.unwrap();
+        println!("bachata: {:?}", bachata.iter().take(5).map(|t| (&t.artist, &t.title)).collect::<Vec<_>>());
+        assert!(bachata.len() >= 10);
     }
 
     /// Live: `LISTENBRAINZ_TOKEN=... cargo test -- --ignored live_listenbrainz --nocapture`
