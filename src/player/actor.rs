@@ -96,6 +96,7 @@ pub fn initial_snapshot(req: &StartRequest, bot_user_id: u64) -> PlayerSnapshot 
         upcoming: Vec::new(),
         history: Vec::new(),
         loop_mode: req.restore.as_ref().map(|r| r.loop_mode).unwrap_or_default(),
+        shuffle: req.restore.as_ref().is_some_and(|r| r.shuffle.is_some()),
         volume: req
             .restore
             .as_ref()
@@ -205,6 +206,7 @@ struct SavedQueue {
     tracks: Vec<Entry>,
     index: usize,
     loop_mode: LoopMode,
+    shuffle: Option<Vec<Uuid>>,
     position_ms: u64,
     paused: bool,
 }
@@ -446,7 +448,6 @@ struct Player {
     playable_deadline: Option<Instant>,
     /// Next comparison of the track clock with songbird's real position (see `reconcile`).
     reconcile_at: Option<Instant>,
-    rng: fastrand::Rng,
     ending: Option<EndReason>,
     radio: Option<Radio>,
     jam: Option<JamLink>,
@@ -504,7 +505,6 @@ pub async fn run(s: Spawn) {
         seek_trouble: None,
         playable_deadline: None,
         reconcile_at: None,
-        rng: fastrand::Rng::new(),
         ending: None,
         radio: None,
         jam: None,
@@ -572,7 +572,7 @@ impl Player {
                     }
                 }
             }
-            self.queue = super::queue::Queue::restore(r.tracks, index, r.loop_mode);
+            self.queue = super::queue::Queue::restore(r.tracks, index, r.loop_mode, r.shuffle);
             self.volume = r.volume.clamp(MIN_VOLUME, MAX_VOLUME);
             self.back_online = r.after_restart;
             self.persist(true);
@@ -753,9 +753,10 @@ impl Player {
                 let _ = reply.send(());
             }
             Command::Shuffle { reply } => {
-                let n = self.queue.shuffle(&mut self.rng);
+                let on = !self.queue.is_shuffled();
+                let n = self.queue.set_shuffle(on);
                 self.after_queue_edit();
-                let _ = reply.send(n);
+                let _ = reply.send((on, n));
             }
             Command::Move { from, to, reply } => {
                 let r = self.queue.move_track(from, to);
@@ -2304,6 +2305,7 @@ impl Player {
             tracks: self.queue.all().to_vec(),
             index: self.queue.index(),
             loop_mode: self.queue.loop_mode,
+            shuffle: self.queue.shuffle_order().map(<[Uuid]>::to_vec),
             position_ms: self.checkpoint_ms(),
             paused: self.user_paused,
         };
@@ -2414,7 +2416,13 @@ impl Player {
             link.drift_at = None;
         }
         if new_queue {
-            self.queue = Queue::mirror(view.tracks.to_vec(), view.index, view.active, view.loop_mode);
+            self.queue = Queue::mirror(
+                view.tracks.to_vec(),
+                view.index,
+                view.active,
+                view.loop_mode,
+                view.shuffle.clone(),
+            );
             self.prefetch.queue_changed(Instant::now());
         }
         let paused = view.phase.paused();
@@ -2578,7 +2586,7 @@ impl Player {
                 let plan = self.prefetch.clear();
                 self.apply_prefetch_plan(plan);
                 self.prefetch.queue_changed(Instant::now());
-                self.queue = Queue::restore(saved.tracks, saved.index, saved.loop_mode);
+                self.queue = Queue::restore(saved.tracks, saved.index, saved.loop_mode, saved.shuffle);
                 self.user_paused = saved.paused;
                 if saved.paused {
                     self.empty.user_paused();
@@ -2782,6 +2790,7 @@ impl Player {
             upcoming,
             history: self.queue.history(HISTORY_LEN),
             loop_mode: self.queue.loop_mode,
+            shuffle: self.queue.is_shuffled(),
             volume: self.volume,
             vote_skip_enabled: rule.enabled,
             skip_votes: (rule.enabled && current.is_some()).then(|| {
@@ -2911,6 +2920,7 @@ impl Player {
             started_by: self.started_by,
             ai_state: None,
             position_ms,
+            shuffle_order: self.queue.shuffle_order().map(|o| o.iter().map(Uuid::to_string).collect()),
             updated_at: 0,
         };
         let mut record = record;
@@ -2938,7 +2948,7 @@ impl Player {
         if let Some(link) = self.jam.take() {
             link.handle.post(JamCmd::Leave { key: self.key() });
             if let Some(saved) = link.saved {
-                self.queue = Queue::restore(saved.tracks, saved.index, saved.loop_mode);
+                self.queue = Queue::restore(saved.tracks, saved.index, saved.loop_mode, saved.shuffle);
                 self.user_paused = saved.paused;
                 self.resume_at = self.queue.cursor().map(|e| PendingResume {
                     uid: e.uid,
@@ -2951,6 +2961,7 @@ impl Player {
             tracks: self.queue.all().to_vec(),
             index: self.queue.index().min(self.queue.all().len().saturating_sub(1)),
             loop_mode: self.queue.loop_mode,
+            shuffle: self.queue.shuffle_order().map(<[Uuid]>::to_vec),
             volume: self.volume,
             position_ms: 0,
             after_restart: false,
@@ -3101,6 +3112,7 @@ mod tests {
                 tracks,
                 index,
                 loop_mode: LoopMode::Off,
+                shuffle: None,
                 volume: 100,
                 position_ms,
                 after_restart: true,
@@ -3220,6 +3232,7 @@ mod tests {
                 .collect(),
             index: 0,
             loop_mode: LoopMode::Off,
+            shuffle: None,
             volume: 100,
             position_ms: 0,
             after_restart: false,

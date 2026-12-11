@@ -242,6 +242,8 @@ pub struct JamView {
     pub index: usize,
     pub active: bool,
     pub loop_mode: LoopMode,
+    /// Shuffle on: the shared queue's order without it.
+    pub shuffle: Option<Vec<Uuid>>,
     /// Bumped on every new current track (also a restart of the same one with loop: song).
     pub seq: u64,
     pub current: Option<Uuid>,
@@ -427,6 +429,7 @@ impl JamCore {
             index: self.queue.index(),
             active: self.queue.is_active(),
             loop_mode: self.queue.loop_mode,
+            shuffle: self.queue.shuffle_order().map(<[Uuid]>::to_vec),
             seq: self.seq,
             current: self.queue.current().map(|e| e.uid),
             phase: self.phase,
@@ -720,7 +723,7 @@ impl JamCore {
 
     /// Apply a queue edit forwarded by a member player. Volume, stop and the other per-channel
     /// commands never reach the jam.
-    fn edit(&mut self, cmd: Command, rng: &mut fastrand::Rng, now_ms: i64) -> bool {
+    fn edit(&mut self, cmd: Command, _rng: &mut fastrand::Rng, now_ms: i64) -> bool {
         match cmd {
             Command::Enqueue {
                 entries,
@@ -756,9 +759,10 @@ impl JamCore {
                 let _ = reply.send(());
             }
             Command::Shuffle { reply } => {
-                let n = self.queue.shuffle(rng);
+                let on = !self.queue.is_shuffled();
+                let n = self.queue.set_shuffle(on);
                 self.queue_changed();
-                let _ = reply.send(n);
+                let _ = reply.send((on, n));
             }
             Command::Move { from, to, reply } => {
                 let r = self.queue.move_track(from, to);
@@ -860,7 +864,10 @@ impl JamCore {
             Command::Loop { reply, .. } => {
                 let _ = reply.send(());
             }
-            Command::Shuffle { reply } | Command::Clear { reply } => {
+            Command::Shuffle { reply } => {
+                let _ = reply.send((false, 0));
+            }
+            Command::Clear { reply } => {
                 let _ = reply.send(0);
             }
             Command::Move { reply, .. } => {

@@ -1,5 +1,11 @@
-//! Queue model of one player: the full track list (played + upcoming), the current index and the
-//! loop mode. Pure data, no I/O; every operation is unit-tested.
+//! Queue model of one player: the full track list (played + upcoming), the current index, the
+//! loop mode and the shuffle. Pure data, no I/O; every operation is unit-tested.
+//!
+//! Shuffle is a switch: on, the upcoming tracks are mixed and the order they had is kept
+//! (`shuffle`); tracks added at the end then land at random places among the upcoming ones ("play
+//! next" still goes right after the current track). Off, the upcoming tracks go back to that
+//! order, with the ones added meanwhile where they were added (at the end, or first for "play
+//! next").
 //!
 //! Positions given by users (commands) are 1-based within the upcoming list.
 
@@ -106,6 +112,9 @@ pub struct Queue {
     pos: usize,
     active: bool,
     pub loop_mode: LoopMode,
+    /// Shuffle on: the order of the upcoming tracks without it (uids; ones gone since are skipped).
+    shuffle: Option<Vec<Uuid>>,
+    rng: fastrand::Rng,
 }
 
 impl Queue {
@@ -113,26 +122,47 @@ impl Queue {
         Self::default()
     }
 
-    /// Restore a saved queue; nothing is active until `start`.
-    pub fn restore(tracks: Vec<Entry>, index: usize, loop_mode: LoopMode) -> Self {
+    /// Restore a saved queue (`shuffle`: its order without shuffle, when it was on); nothing is
+    /// active until `start`.
+    pub fn restore(tracks: Vec<Entry>, index: usize, loop_mode: LoopMode, shuffle: Option<Vec<Uuid>>) -> Self {
         let pos = index.min(tracks.len());
         Self {
             tracks,
             pos,
             active: false,
             loop_mode,
+            shuffle,
+            rng: fastrand::Rng::new(),
         }
     }
 
     /// A copy of another queue's state (a jam member follows the shared queue).
-    pub fn mirror(tracks: Vec<Entry>, index: usize, active: bool, loop_mode: LoopMode) -> Self {
+    pub fn mirror(
+        tracks: Vec<Entry>,
+        index: usize,
+        active: bool,
+        loop_mode: LoopMode,
+        shuffle: Option<Vec<Uuid>>,
+    ) -> Self {
         let pos = index.min(tracks.len());
         Self {
             active: active && pos < tracks.len(),
             tracks,
             pos,
             loop_mode,
+            shuffle,
+            rng: fastrand::Rng::new(),
         }
+    }
+
+    /// Whether shuffle is on.
+    pub fn is_shuffled(&self) -> bool {
+        self.shuffle.is_some()
+    }
+
+    /// Shuffle on: the order of the upcoming tracks without it (saved with the session).
+    pub fn shuffle_order(&self) -> Option<&[Uuid]> {
+        self.shuffle.as_deref()
     }
 
     pub fn is_active(&self) -> bool {
@@ -199,7 +229,24 @@ impl Queue {
         let truncated = entries.len() > room;
         let first_index = self.tracks.len();
         let added = entries.len().min(room);
-        self.tracks.extend(entries.into_iter().take(room));
+        let entries: Vec<Entry> = entries.into_iter().take(room).collect();
+        if let Some(order) = &mut self.shuffle {
+            order.extend(entries.iter().map(|e| e.uid));
+            let first = entries[0].uid;
+            // Each one at a random place among the upcoming tracks (after the current one).
+            let start = self.upcoming_start().min(self.tracks.len());
+            for e in entries {
+                let at = self.rng.usize(start..=self.tracks.len());
+                self.tracks.insert(at, e);
+            }
+            let first_index = self.tracks.iter().position(|e| e.uid == first).unwrap_or(first_index);
+            return Ok(PushResult {
+                added,
+                first_position: first_index - self.pos.min(first_index),
+                truncated,
+            });
+        }
+        self.tracks.extend(entries);
         // When inactive the cursor track starts next and counts as the current one (position 0).
         let first_position = first_index - self.pos.min(first_index);
         Ok(PushResult {
@@ -229,7 +276,12 @@ impl Queue {
         } else {
             self.tracks.len()
         };
-        self.tracks.splice(at..at, entries.into_iter().take(room));
+        let entries: Vec<Entry> = entries.into_iter().take(room).collect();
+        // Without shuffle they would come first too.
+        if let Some(order) = &mut self.shuffle {
+            order.splice(0..0, entries.iter().map(|e| e.uid));
+        }
+        self.tracks.splice(at..at, entries);
         Ok(PushResult {
             added,
             first_position: at - self.pos.min(at),
@@ -377,12 +429,25 @@ impl Queue {
         Some((dropped, next))
     }
 
-    /// Shuffle the upcoming tracks (the order really changes; it is not a random pick per track).
-    pub fn shuffle(&mut self, rng: &mut fastrand::Rng) -> usize {
+    /// Turn shuffle on (the upcoming tracks are mixed, their order kept) or off (they go back to
+    /// that order; tracks added meanwhile where they were added). Returns the upcoming count.
+    pub fn set_shuffle(&mut self, on: bool) -> usize {
         let start = self.upcoming_start().min(self.tracks.len());
-        let slice = &mut self.tracks[start..];
-        rng.shuffle(slice);
-        slice.len()
+        match (on, self.shuffle.take()) {
+            (true, None) => {
+                self.shuffle = Some(self.tracks[start..].iter().map(|e| e.uid).collect());
+                self.rng.shuffle(&mut self.tracks[start..]);
+            }
+            (true, Some(order)) => self.shuffle = Some(order),
+            (false, Some(order)) => {
+                let rank: std::collections::HashMap<Uuid, usize> =
+                    order.iter().enumerate().map(|(i, uid)| (*uid, i)).collect();
+                // Stable: tracks missing from the order (none, normally) keep their place at the end.
+                self.tracks[start..].sort_by_key(|e| rank.get(&e.uid).copied().unwrap_or(usize::MAX));
+            }
+            (false, None) => {}
+        }
+        self.tracks.len() - start
     }
 
     /// Drop every upcoming track; returns them.
@@ -526,7 +591,7 @@ mod tests {
         assert_eq!(q.start().unwrap().info.youtube_id.as_deref(), Some("n"));
 
         // A restored queue waiting for people shows its cursor track as the current one: after it.
-        let mut q = Queue::restore(named(&["a", "b", "c"]), 1, LoopMode::Off);
+        let mut q = Queue::restore(named(&["a", "b", "c"]), 1, LoopMode::Off, None);
         let r = q.push_at(named(&["n"]), 10, true).unwrap();
         assert_eq!(r.first_position, 1);
         assert_eq!(titles(q.upcoming()), vec!["b", "n", "c"]);
@@ -607,11 +672,13 @@ mod tests {
     #[test]
     fn shuffle_reorders_upcoming_only() {
         let mut q = Queue::new();
+        q.rng = fastrand::Rng::with_seed(7);
         q.push(entries(30), 100).unwrap();
         q.start();
         let before = titles(q.upcoming());
-        let n = q.shuffle(&mut fastrand::Rng::with_seed(7));
+        let n = q.set_shuffle(true);
         assert_eq!(n, 29);
+        assert!(q.is_shuffled());
         let after = titles(q.upcoming());
         assert_ne!(before, after);
         let mut sorted = after.clone();
@@ -620,6 +687,41 @@ mod tests {
         b.sort();
         assert_eq!(sorted, b, "same tracks");
         assert_eq!(cur(&q), "t0");
+        // Off: the order it had.
+        assert_eq!(q.set_shuffle(false), 29);
+        assert!(!q.is_shuffled());
+        assert_eq!(titles(q.upcoming()), before);
+    }
+
+    /// While shuffled, tracks added at the end land at random places and "play next" ones right
+    /// after the current track; off, the order is the one without shuffle: the added ones at the
+    /// end, the "play next" ones first. Played, removed and moved tracks are fine.
+    #[test]
+    fn shuffle_off_brings_the_order_back_with_what_was_added() {
+        let mut q = Queue::new();
+        q.rng = fastrand::Rng::with_seed(3);
+        q.push(entries(10), 100).unwrap();
+        q.start();
+        q.set_shuffle(true);
+        let added = vec![Arc::new(QueueEntry::new(track("late"), Requester::id_only(1)))];
+        let r = q.push(added, 100).unwrap();
+        assert!(r.first_position >= 1 && r.first_position <= 10);
+        assert_eq!(titles(q.upcoming())[r.first_position - 1], "late");
+        let next = vec![Arc::new(QueueEntry::new(track("next"), Requester::id_only(1)))];
+        q.push_at(next, 100, true).unwrap();
+        assert_eq!(titles(q.upcoming())[0], "next");
+        // Play one and drop one meanwhile.
+        q.advance(false);
+        let gone = q.upcoming()[2].uid;
+        q.remove_uid(gone);
+        let left: std::collections::HashSet<String> = titles(q.upcoming()).into_iter().collect();
+        let want: Vec<String> = std::iter::once("next".to_owned())
+            .chain((1..10).map(|i| format!("t{i}")))
+            .chain(std::iter::once("late".to_owned()))
+            .filter(|t| left.contains(t))
+            .collect();
+        q.set_shuffle(false);
+        assert_eq!(titles(q.upcoming()), want);
     }
 
     #[test]
@@ -633,15 +735,15 @@ mod tests {
         assert_eq!(titles(&q.clear_upcoming()), vec!["t1", "t2"]);
         assert!(q.upcoming().is_empty());
 
-        let r = Queue::restore(entries(4), 2, LoopMode::Queue);
+        let r = Queue::restore(entries(4), 2, LoopMode::Queue, None);
         assert!(r.current().is_none());
         assert_eq!(r.cursor().unwrap().info.youtube_id.as_deref(), Some("t2"));
         assert_eq!(titles(r.upcoming()), vec!["t2", "t3"]);
-        let r = Queue::restore(entries(2), 9, LoopMode::Off);
+        let r = Queue::restore(entries(2), 9, LoopMode::Off, None);
         assert!(r.cursor().is_none());
 
         // Adding to a restored queue that has not started keeps its upcoming tracks.
-        let mut r = Queue::restore(entries(4), 2, LoopMode::Off);
+        let mut r = Queue::restore(entries(4), 2, LoopMode::Off, None);
         let res = r.push(entries(1), 10).unwrap();
         assert_eq!(res.first_position, 2, "after t3 (the cursor t2 counts as current)");
         assert_eq!(r.upcoming().len(), 3);

@@ -104,6 +104,7 @@ fn snapshot_api_carries_ai_and_reasons() {
         upcoming: vec![],
         history: vec![],
         loop_mode: Default::default(),
+        shuffle: false,
         volume: 100,
         vote_skip_enabled: false,
         skip_votes: None,

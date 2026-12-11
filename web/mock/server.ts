@@ -210,6 +210,8 @@ const s = {
   upcoming: [] as Track[],
   history: [] as Track[],
   loop: 'off' as PlayerState['loop'],
+  /** Shuffle on: the upcoming order without it (track uids). */
+  shuffleOrder: null as string[] | null,
   volume: 100,
   ai: null as AiState | null,
   settings: {
@@ -340,6 +342,7 @@ function snapshot(f: Flags): PlayerState | null {
     upcoming: s.upcoming,
     history: s.history.slice(0, 20),
     loop: s.loop,
+    shuffle: s.shuffleOrder != null,
     volume: s.volume,
     ai: f.ai ? (f.radio ? mockRadio(f) : s.ai) : null,
     skipVotes: f.vote ? { current: 2, required: 4 } : null,
@@ -933,7 +936,15 @@ async function handle(req: IncomingMessage, url: URL, f: Flags, session: string 
       return changed()
     case 'POST /player/shuffle':
       requireControl(f)
-      s.upcoming.sort(() => Math.random() - 0.5)
+      // A switch, like the bot: off brings the upcoming order back.
+      if (s.shuffleOrder == null) {
+        s.shuffleOrder = s.upcoming.map((t) => t.uid)
+        s.upcoming.sort(() => Math.random() - 0.5)
+      } else {
+        const rank = new Map(s.shuffleOrder.map((uid, i) => [uid, i]))
+        s.upcoming.sort((a, b) => (rank.get(a.uid) ?? Infinity) - (rank.get(b.uid) ?? Infinity))
+        s.shuffleOrder = null
+      }
       return changed()
     case 'POST /player/stop':
       requireControl(f)

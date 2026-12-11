@@ -327,7 +327,15 @@ function Controls({ state }: { state: PlayerState }) {
   const loopLabel = t(`player.loop.${state.loop}`)
   return (
     <div className="flex items-center justify-center gap-2 sm:gap-3">
-      <IconButton label={t('player.shuffle')} disabled={!can || state.upcoming.length < 2} onClick={() => run(() => api.shuffle(channelId))}>
+      <IconButton
+        label={state.shuffle ? t('player.shuffleOff') : t('player.shuffle')}
+        active={state.shuffle}
+        disabled={!can}
+        onClick={() => {
+          setState((s) => (s ? { ...s, shuffle: !s.shuffle } : s))
+          void run(() => api.shuffle(channelId))
+        }}
+      >
         <Shuffle size={16} />
       </IconButton>
       <IconButton label={t('player.previous')} disabled={!can || state.history.length === 0} className="size-10" onClick={() => run(() => api.previous(channelId))}>

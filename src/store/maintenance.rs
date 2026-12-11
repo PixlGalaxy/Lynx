@@ -111,6 +111,7 @@ mod tests {
                 started_by: 5,
                 ai_state: None,
                 position_ms: 0,
+                shuffle_order: None,
                 updated_at: 0,
             },
             Some(vec![]),

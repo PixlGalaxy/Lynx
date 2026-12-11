@@ -103,6 +103,7 @@
     "next": "Next",
     "previous": "Previous",
     "shuffle": "Shuffle",
+    "shuffleOff": "Shuffle off (back to the order)",
     "pause": "Pause",
     "play": "Play",
     "loopLabel": "Loop",
@@ -543,7 +544,7 @@
         "example": "/skipto position:4"
       },
       "shuffle": {
-        "description": "Shuffles the upcoming songs.",
+        "description": "Turns shuffle on or off: mixes the upcoming songs, and turning it off brings their order back.",
         "example": "/shuffle"
       },
       "loop": {

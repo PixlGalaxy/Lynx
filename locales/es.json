@@ -301,7 +301,6 @@
       "radio_no_permission": { "title": "No puedes cambiar esta radio.", "body": "Solo quien la inició, los DJs y los administradores pueden hacerlo." },
       "radio_not_active": { "title": "La radio no está encendida.", "body": "Inicia una con `/radio`." },
       "radio_nothing_to_cancel": { "title": "No hay nada que cancelar.", "body": "La radio ya terminó de elegir canciones." },
-      "nothing_to_shuffle": { "title": "No hay nada que mezclar.", "body": "Primero agrega más canciones a la cola." },
       "already_paused": { "title": "La música ya está en pausa.", "body": "Usa `/resume` para continuar." },
       "not_paused": { "title": "La música no está en pausa.", "body": "" },
       "nothing_to_replay": { "title": "Esa cola ya no existe.", "body": "Empieza algo nuevo con `/play`." },
@@ -325,7 +324,8 @@
       "removed": "**Se quitó** {track} de la cola.",
       "moved": "**Se movió** {track} de la posición {from} a la {to}.",
       "skipped_to": "**Se saltó a** {track}. Se quitaron las {count} canciones anteriores.",
-      "shuffled": "**Se mezclaron {count} canciones.** La que suena ahora se queda en su lugar.",
+      "shuffled": "**Shuffle activado.** Se mezclaron {count} canciones siguientes; la que suena se queda en su lugar y lo que agregues ahora cae en cualquier lugar. `/shuffle` otra vez vuelve al orden.",
+      "shuffle_off": "**Shuffle desactivado.** Las canciones siguientes vuelven a su orden.",
       "loop_off": "**Repetir: no**. La cola suena una vez.",
       "loop_track": "**Repetir: canción**. La canción actual se repite hasta que lo cambies.",
       "loop_queue": "**Repetir: cola**. Cuando termine la última canción, la cola empieza de nuevo.",
@@ -365,7 +365,7 @@
         "description": "Salta a una posición de la cola y quita las canciones anteriores",
         "position": "Posición en la cola"
       },
-      "shuffle": { "description": "Mezcla la cola" },
+      "shuffle": { "description": "Activa o desactiva el shuffle (al quitarlo vuelve el orden)" },
       "loop": {
         "description": "Elige el modo de repetición",
         "mode": "Modo de repetición",

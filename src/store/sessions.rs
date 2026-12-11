@@ -66,6 +66,8 @@ pub struct SessionRecord {
     pub ai_state: Option<serde_json::Value>,
     /// Position in the current track (time checkpoint). 0 for rows saved before it existed.
     pub position_ms: u64,
+    /// Shuffle on: the upcoming tracks' order without it (uids). None: shuffle off.
+    pub shuffle_order: Option<Vec<String>>,
     /// Set by the store on write.
     pub updated_at: i64,
 }
@@ -117,7 +119,7 @@ pub struct SavedSession {
     pub tracks: Vec<SessionTrack>,
 }
 
-type SessionRow = (u64, u64, u64, u64, u32, String, u16, bool, u64, Option<String>, i64, i64);
+type SessionRow = (u64, u64, u64, u64, u32, String, u16, bool, u64, Option<String>, i64, i64, Option<String>);
 
 fn session_from_row(r: SessionRow) -> SessionRecord {
     SessionRecord {
@@ -133,22 +135,23 @@ fn session_from_row(r: SessionRow) -> SessionRecord {
         ai_state: r.9.and_then(|s| serde_json::from_str(&s).ok()),
         updated_at: r.10,
         position_ms: r.11.max(0) as u64,
+        shuffle_order: r.12.and_then(|s| serde_json::from_str(&s).ok()),
     }
 }
 
 const SESSION_COLUMNS: &str = "guild_id, voice_channel_id, bot_user_id, text_channel_id, current_index, loop_mode, \
-                               volume, paused, started_by, ai_state, updated_at, position_ms";
+                               volume, paused, started_by, ai_state, updated_at, position_ms, shuffle_order";
 
 /// Upsert the session row and, when `tracks` is given, replace its whole track list.
 async fn write_session(conn: &mut SqliteConnection, s: &SessionRecord, tracks: Option<&[SessionTrack]>) -> Result<()> {
     let ai_state = s.ai_state.as_ref().map(serde_json::to_string).transpose()?;
     sqlx::query(&format!(
-        "INSERT INTO sessions ({SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+        "INSERT INTO sessions ({SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(guild_id, voice_channel_id) DO UPDATE SET bot_user_id = excluded.bot_user_id, \
          text_channel_id = excluded.text_channel_id, current_index = excluded.current_index, \
          loop_mode = excluded.loop_mode, volume = excluded.volume, paused = excluded.paused, \
          started_by = excluded.started_by, ai_state = excluded.ai_state, updated_at = excluded.updated_at, \
-         position_ms = excluded.position_ms"
+         position_ms = excluded.position_ms, shuffle_order = excluded.shuffle_order"
     ))
     .bind(sf(s.guild_id))
     .bind(sf(s.voice_channel_id))
@@ -162,6 +165,7 @@ async fn write_session(conn: &mut SqliteConnection, s: &SessionRecord, tracks: O
     .bind(ai_state)
     .bind(now_secs())
     .bind(i64::try_from(s.position_ms).unwrap_or(i64::MAX))
+    .bind(s.shuffle_order.as_ref().map(serde_json::to_string).transpose()?)
     .execute(&mut *conn)
     .await?;
 
@@ -458,6 +462,7 @@ mod tests {
             started_by: 42,
             ai_state: None,
             position_ms: 0,
+            shuffle_order: None,
             updated_at: 0,
         }
     }

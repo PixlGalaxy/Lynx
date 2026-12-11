@@ -1503,6 +1503,7 @@ fn detached_player(h: &Harness, channel: u64, ids: &[&str]) -> crate::player::Pl
             tracks,
             index: 0,
             loop_mode: Default::default(),
+            shuffle: None,
             volume: 100,
             position_ms: 0,
             after_restart: false,

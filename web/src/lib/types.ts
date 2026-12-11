@@ -124,6 +124,8 @@ export type PlayerState = {
   upcoming: Track[]
   history: Track[]
   loop: LoopMode
+  /** Shuffle is on: a switch, off brings the upcoming order back. */
+  shuffle: boolean
   volume: number
   ai: AiState | null
   skipVotes: { current: number; required: number } | null

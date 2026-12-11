@@ -168,8 +168,9 @@ pub enum Command {
         mode: LoopMode,
         reply: Reply<()>,
     },
+    /// Shuffle on or off (a switch): replies whether it is on now and the upcoming count.
     Shuffle {
-        reply: Reply<usize>,
+        reply: Reply<(bool, usize)>,
     },
     Move {
         from: usize,
@@ -441,7 +442,9 @@ impl PlayerHandle {
         self.ask(|reply| Command::Loop { mode, reply }).await
     }
 
-    pub async fn shuffle(&self) -> Result<usize, PlayerError> {
+    /// Turn shuffle on, or off (the upcoming tracks go back to their order). Whether it is on now,
+    /// and the upcoming count.
+    pub async fn shuffle(&self) -> Result<(bool, usize), PlayerError> {
         self.ask(|reply| Command::Shuffle { reply }).await
     }
 
@@ -517,6 +520,8 @@ pub struct Restore {
     pub tracks: Vec<Entry>,
     pub index: usize,
     pub loop_mode: LoopMode,
+    /// Shuffle on: the order of the upcoming tracks without it.
+    pub shuffle: Option<Vec<uuid::Uuid>>,
     pub volume: u16,
     /// Saved position in the current track (time checkpoint); 0 plays it from the start.
     pub position_ms: u64,

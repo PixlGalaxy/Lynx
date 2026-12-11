@@ -1141,9 +1141,10 @@ async fn shuffle(inv: &Inv<'_>) -> Message {
         Ok(x) => x,
         Err(m) => return m,
     };
+    // A switch: on mixes the upcoming songs, off brings their order back.
     match p.shuffle().await {
-        Ok(n) if n >= 2 => cards::confirm(inv.t("bot.reply.shuffled", &[("count", &n.to_string())])),
-        Ok(_) => inv.err("nothing_to_shuffle", &[]),
+        Ok((true, n)) => cards::confirm(inv.t("bot.reply.shuffled", &[("count", &n.to_string())])),
+        Ok((false, _)) => cards::confirm(inv.t("bot.reply.shuffle_off", &[])),
         Err(_) => gone(inv),
     }
 }

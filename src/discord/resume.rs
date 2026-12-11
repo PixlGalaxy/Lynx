@@ -168,6 +168,10 @@ async fn resume_one(lynx: &Lynx, saved: SavedSession) {
             tracks,
             index,
             loop_mode: s.loop_mode,
+            shuffle: s
+                .shuffle_order
+                .as_ref()
+                .map(|o| o.iter().filter_map(|u| u.parse().ok()).collect()),
             volume: s.volume,
             position_ms: s.position_ms,
             after_restart: true,

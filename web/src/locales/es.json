@@ -103,6 +103,7 @@
     "next": "Siguiente",
     "previous": "Anterior",
     "shuffle": "Mezclar",
+    "shuffleOff": "Quitar el shuffle (vuelve el orden)",
     "pause": "Pausar",
     "play": "Reproducir",
     "loopLabel": "Repetir",
@@ -543,7 +544,7 @@
         "example": "/skipto position:4"
       },
       "shuffle": {
-        "description": "Mezcla las próximas canciones.",
+        "description": "Activa o desactiva el shuffle: mezcla las próximas canciones, y al quitarlo vuelven a su orden.",
         "example": "/shuffle"
       },
       "loop": {

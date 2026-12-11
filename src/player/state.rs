@@ -64,6 +64,8 @@ pub struct PlayerSnapshot {
     /// Last 20 played, most recent first.
     pub history: Vec<Entry>,
     pub loop_mode: LoopMode,
+    /// Shuffle is on (a switch: off brings the upcoming order back).
+    pub shuffle: bool,
     pub volume: u16,
     pub vote_skip_enabled: bool,
     pub skip_votes: Option<(usize, usize)>,
@@ -186,6 +188,8 @@ pub struct ApiPlayerState {
     pub history: Vec<ApiTrack>,
     #[serde(rename = "loop")]
     pub loop_mode: LoopMode,
+    /// Shuffle is on (a switch; off brings the upcoming order back).
+    pub shuffle: bool,
     pub volume: u16,
     /// `AiState` (see `radio::ApiAiState`).
     pub ai: Option<serde_json::Value>,
@@ -284,6 +288,7 @@ impl PlayerSnapshot {
             upcoming: self.upcoming.iter().map(|e| ctx.track(e)).collect(),
             history: self.history.iter().map(|e| ctx.track(e)).collect(),
             loop_mode: self.loop_mode,
+            shuffle: self.shuffle,
             volume: self.volume,
             ai: self.ai_api().and_then(|a| serde_json::to_value(a).ok()),
             skip_votes: self
@@ -365,6 +370,7 @@ mod tests {
             upcoming: vec![next],
             history: vec![],
             loop_mode: LoopMode::Queue,
+            shuffle: false,
             volume: 100,
             vote_skip_enabled: true,
             skip_votes: Some((1, 2)),
@@ -440,6 +446,7 @@ mod tests {
             upcoming: vec![],
             history: vec![],
             loop_mode: LoopMode::Off,
+            shuffle: false,
             volume: 100,
             vote_skip_enabled: false,
             skip_votes: None,
