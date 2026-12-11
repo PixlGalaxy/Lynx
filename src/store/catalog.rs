@@ -184,6 +184,30 @@ pub(crate) async fn upsert_track(conn: &mut SqliteConnection, info: &TrackInfo) 
     Ok(id)
 }
 
+/// Waits before the next genre round of a track found without any: the round after the first
+/// waits 7 days, the one after the second 14; the third round without genres fails the track.
+const TAG_ROUND_WAITS: [i64; 2] = [7 * 86_400, 14 * 86_400];
+
+/// A tagging round found no genres (or kept failing): the track waits to be played again after
+/// the round's wait, or fails after the last round.
+async fn end_tag_round(conn: &mut SqliteConnection, track_id: TrackId) -> Result<TagStatus> {
+    let now = now_secs();
+    let (status,): (String,) = sqlx::query_as(
+        "UPDATE tracks SET tag_rounds = tag_rounds + 1, tag_attempts = 0, tagged_at = ?1, \
+           tag_status = CASE WHEN tag_rounds + 1 > ?4 THEN 'failed' ELSE 'pending' END, \
+           tag_retry_at = CASE tag_rounds + 1 WHEN 1 THEN ?1 + ?2 WHEN 2 THEN ?1 + ?3 ELSE NULL END \
+         WHERE id = ?5 RETURNING tag_status",
+    )
+    .bind(now)
+    .bind(TAG_ROUND_WAITS[0])
+    .bind(TAG_ROUND_WAITS[1])
+    .bind(TAG_ROUND_WAITS.len() as i64)
+    .bind(track_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(TagStatus::parse(&status))
+}
+
 pub(crate) async fn lookup_track_id(conn: &mut SqliteConnection, key: &str) -> Result<Option<TrackId>> {
     let row: Option<(i64,)> =
         sqlx::query_as("SELECT id FROM tracks WHERE key = ?").bind(key).fetch_optional(&mut *conn).await?;
@@ -210,10 +234,12 @@ impl Store {
         Ok(row.map(catalog_from_row))
     }
 
-    /// Next tracks waiting for genre tags, least-tried and oldest first.
+    /// Next tracks waiting for genre tags, least-tried and oldest first (not those waiting to be
+    /// played again, see [`Self::retry_tags_if_due`]).
     pub async fn pending_tag_tracks(&self, limit: u32) -> Result<Vec<CatalogTrack>> {
         let rows: Vec<CatalogRow> = sqlx::query_as(&format!(
             "SELECT {CATALOG_COLUMNS} FROM tracks t WHERE t.tag_status = 'pending' \
+               AND t.tag_retry_at IS NULL \
              ORDER BY t.tag_attempts, t.created_at LIMIT ?"
         ))
         .bind(limit)
@@ -222,7 +248,8 @@ impl Store {
         Ok(rows.into_iter().map(catalog_from_row).collect())
     }
 
-    /// Replace every tag of a track and mark it done (or failed when `tags` is empty).
+    /// Replace every tag of a track and mark it done. Without tags the round ends without genres
+    /// (see [`end_tag_round`]).
     pub async fn write_track_tags(&self, track_id: TrackId, tags: &[Tag]) -> Result<()> {
         let mut tx = self.begin_write().await?;
         sqlx::query("DELETE FROM track_tags WHERE track_id = ?").bind(track_id).execute(&mut *tx).await?;
@@ -235,29 +262,50 @@ impl Store {
             qb.push(" ON CONFLICT(track_id, tag) DO UPDATE SET weight = MAX(weight, excluded.weight)");
             qb.build().execute(&mut *tx).await?;
         }
-        let status = if tags.is_empty() { TagStatus::Failed } else { TagStatus::Done };
-        sqlx::query("UPDATE tracks SET tag_status = ?, tagged_at = ?, tag_attempts = tag_attempts + 1 WHERE id = ?")
-            .bind(status.as_str())
+        if tags.is_empty() {
+            end_tag_round(&mut tx, track_id).await?;
+        } else {
+            sqlx::query(
+                "UPDATE tracks SET tag_status = 'done', tagged_at = ?, tag_attempts = tag_attempts + 1, \
+                 tag_retry_at = NULL WHERE id = ?",
+            )
             .bind(now_secs())
             .bind(track_id)
             .execute(&mut *tx)
             .await?;
+        }
         tx.commit().await?;
         Ok(())
     }
 
-    /// A transient tagging error: count the attempt and give up after `max_attempts`.
+    /// A transient tagging error: count the attempt; after `max_attempts` the round ends without
+    /// genres (see [`end_tag_round`]).
     pub async fn record_tag_failure(&self, track_id: TrackId, max_attempts: u32) -> Result<TagStatus> {
-        let (status,): (String,) = sqlx::query_as(
-            "UPDATE tracks SET tag_attempts = tag_attempts + 1, \
-             tag_status = CASE WHEN tag_attempts + 1 >= ? THEN 'failed' ELSE tag_status END \
-             WHERE id = ? RETURNING tag_status",
+        let mut conn = self.pool().acquire().await?;
+        let (attempts, status): (i64, String) = sqlx::query_as(
+            "UPDATE tracks SET tag_attempts = tag_attempts + 1 WHERE id = ? RETURNING tag_attempts, tag_status",
         )
-        .bind(max_attempts)
         .bind(track_id)
-        .fetch_one(self.pool())
+        .fetch_one(&mut *conn)
         .await?;
-        Ok(TagStatus::parse(&status))
+        if attempts < i64::from(max_attempts) {
+            return Ok(TagStatus::parse(&status));
+        }
+        end_tag_round(&mut conn, track_id).await
+    }
+
+    /// The track is being played: if it waits for another genre lookup and its wait is over, it
+    /// goes back in the tagger's queue. True when it did.
+    pub async fn retry_tags_if_due(&self, track_id: TrackId) -> Result<bool> {
+        let done = sqlx::query(
+            "UPDATE tracks SET tag_retry_at = NULL \
+             WHERE id = ? AND tag_status = 'pending' AND tag_retry_at IS NOT NULL AND tag_retry_at <= ?",
+        )
+        .bind(track_id)
+        .bind(now_secs())
+        .execute(self.pool())
+        .await?;
+        Ok(done.rows_affected() > 0)
     }
 
     /// Tags of a track, heaviest first.
@@ -390,9 +438,12 @@ mod tests {
         };
         store.write_track_tags(ok, &[tag("rock", TagSource::Lastfm)]).await.unwrap();
         store.write_track_tags(guessed, &[tag("pop", TagSource::Ollama)]).await.unwrap();
-        for _ in 0..4 {
-            store.record_tag_failure(failed, 4).await.unwrap();
-        }
+        // Given up on before 1.2.0 (no waiting rounds then).
+        sqlx::query("UPDATE tracks SET tag_status = 'failed', tag_attempts = 4 WHERE id = ?")
+            .bind(failed)
+            .execute(store.pool())
+            .await
+            .unwrap();
         sqlx::raw_sql(include_str!("../../migrations/0018_retag_without_guesses.sql"))
             .execute(store.pool())
             .await
@@ -417,10 +468,11 @@ mod tests {
         let pending = store.pending_tag_tracks(10).await.unwrap();
         assert_eq!(pending.iter().map(|t| t.id).collect::<Vec<_>>(), vec![c]);
         assert_eq!(store.record_tag_failure(c, 3).await.unwrap(), TagStatus::Pending);
-        assert_eq!(store.record_tag_failure(c, 3).await.unwrap(), TagStatus::Failed);
+        // The third failure ends the round: c waits to be played again, like b.
+        assert_eq!(store.record_tag_failure(c, 3).await.unwrap(), TagStatus::Pending);
         assert!(store.pending_tag_tracks(10).await.unwrap().is_empty());
 
-        assert_eq!(store.catalog_track(b).await.unwrap().unwrap().tag_status, TagStatus::Failed);
+        assert_eq!(store.catalog_track(b).await.unwrap().unwrap().tag_status, TagStatus::Pending);
         assert_eq!(store.track_tags(a).await.unwrap()[0].tag, "rock");
         assert_eq!(store.track_genres_by_key("a", 5).await.unwrap(), vec!["rock", "indie"]);
 
@@ -439,5 +491,73 @@ mod tests {
         assert!(store.artist_tags("foo", Duration::ZERO).await.unwrap().is_none());
         assert_eq!(store.sweep_artist_tags(day).await.unwrap(), 0);
         assert_eq!(store.sweep_artist_tags(Duration::ZERO).await.unwrap(), 1);
+    }
+
+    /// Without genres a track waits 7 days, then 14, for a play to look it up again; a third
+    /// round without genres fails it. Genres found end it at once.
+    #[tokio::test]
+    async fn no_genres_waits_for_a_later_play() {
+        let store = Store::open_in_memory().await.unwrap();
+        let t = store.ensure_track(&track("new")).await.unwrap();
+        let retry_at = |store: Store| async move {
+            let (at, rounds): (Option<i64>, i64) = sqlx::query_as("SELECT tag_retry_at, tag_rounds FROM tracks WHERE id = ?")
+                .bind(t)
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+            (at.map(|a| a - now_secs()), rounds)
+        };
+        let age = |days: i64| {
+            let store = store.clone();
+            async move {
+                sqlx::query("UPDATE tracks SET tag_retry_at = tag_retry_at - ? WHERE id = ?")
+                    .bind(days * 86_400)
+                    .bind(t)
+                    .execute(store.pool())
+                    .await
+                    .unwrap();
+            }
+        };
+
+        // Round 1 finds nothing: it waits 7 days, and a play before then changes nothing.
+        store.write_track_tags(t, &[]).await.unwrap();
+        let (wait, rounds) = retry_at(store.clone()).await;
+        assert_eq!(rounds, 1);
+        assert!((7 * 86_400 - 5..=7 * 86_400).contains(&wait.unwrap()));
+        assert!(store.pending_tag_tracks(10).await.unwrap().is_empty());
+        assert!(!store.retry_tags_if_due(t).await.unwrap());
+        assert!(store.pending_tag_tracks(10).await.unwrap().is_empty());
+
+        // 7 days later nothing happens by itself; a play queues it again.
+        age(7).await;
+        assert!(store.pending_tag_tracks(10).await.unwrap().is_empty());
+        assert!(store.retry_tags_if_due(t).await.unwrap());
+        assert_eq!(store.pending_tag_tracks(10).await.unwrap().len(), 1);
+
+        // Round 2 keeps failing (the API is down): it waits 14 days.
+        for _ in 0..4 {
+            store.record_tag_failure(t, 4).await.unwrap();
+        }
+        let (wait, rounds) = retry_at(store.clone()).await;
+        assert_eq!(rounds, 2);
+        assert!((14 * 86_400 - 5..=14 * 86_400).contains(&wait.unwrap()));
+        age(13).await;
+        assert!(!store.retry_tags_if_due(t).await.unwrap());
+        age(1).await;
+        assert!(store.retry_tags_if_due(t).await.unwrap());
+
+        // Round 3 finds nothing: failed for good, a play no longer queues it.
+        store.write_track_tags(t, &[]).await.unwrap();
+        assert_eq!(store.catalog_track(t).await.unwrap().unwrap().tag_status, TagStatus::Failed);
+        assert!(!store.retry_tags_if_due(t).await.unwrap());
+        assert!(store.pending_tag_tracks(10).await.unwrap().is_empty());
+
+        // A track found with genres in a later round is done.
+        let u = store.ensure_track(&track("later")).await.unwrap();
+        store.write_track_tags(u, &[]).await.unwrap();
+        sqlx::query("UPDATE tracks SET tag_retry_at = 0 WHERE id = ?").bind(u).execute(store.pool()).await.unwrap();
+        assert!(store.retry_tags_if_due(u).await.unwrap());
+        store.write_track_tags(u, &[tag("rock", 1.0)]).await.unwrap();
+        assert_eq!(store.catalog_track(u).await.unwrap().unwrap().tag_status, TagStatus::Done);
     }
 }

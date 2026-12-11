@@ -25,7 +25,7 @@ use tokio::{
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::{
@@ -472,9 +472,13 @@ impl AiEngine {
             .unwrap_or_default()
     }
 
-    /// Make sure a track is in the catalog (queued for tagging) and wake the tagger.
+    /// The track started playing: make sure it is in the catalog (queued for tagging when new;
+    /// queued again when it waits for another genre lookup and its wait is over) and wake the tagger.
     pub async fn enqueue_tagging(&self, track: &TrackInfo) {
-        if self.inner.store.ensure_track(track).await.is_ok() {
+        if let Ok(id) = self.inner.store.ensure_track(track).await {
+            if self.inner.store.retry_tags_if_due(id).await.unwrap_or(false) {
+                debug!(track = %track_key(track), "looking up its genres again");
+            }
             self.inner.tagger_wake.notify_one();
         }
     }
