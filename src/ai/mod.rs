@@ -7,8 +7,10 @@
 #![allow(dead_code)]
 
 pub mod candidates;
+pub mod deezer;
 pub mod lastfm;
 pub mod limiter;
+pub mod listenbrainz;
 pub mod musicbrainz;
 pub mod ollama;
 mod queries;
@@ -300,6 +302,8 @@ pub(crate) struct EngineInner {
     pub sources: Sources,
     pub lastfm: Option<lastfm::LastFm>,
     pub musicbrainz: Option<musicbrainz::MusicBrainz>,
+    pub listenbrainz: Option<listenbrainz::ListenBrainz>,
+    pub deezer: deezer::Deezer,
     pub ollama: Option<ollama::Ollama>,
     pub tagger_wake: Arc<Notify>,
     pub radio_slots: Arc<Semaphore>,
@@ -329,6 +333,8 @@ impl AiEngine {
             store.clone(),
             ttl,
         );
+        let listenbrainz = listenbrainz::ListenBrainz::new(http.clone(), config.listenbrainz_token.as_deref());
+        let deezer = deezer::Deezer::new(http.clone(), store.clone(), ttl);
         let ollama = match (config.ai_enabled, &config.ollama_url, &config.ollama_model) {
             (true, Some(url), Some(model)) => Some(ollama::Ollama::new(
                 http.clone(),
@@ -351,6 +357,8 @@ impl AiEngine {
                 sources,
                 lastfm,
                 musicbrainz,
+                listenbrainz,
+                deezer,
                 ollama,
                 tagger_wake: Arc::new(Notify::new()),
                 radio_slots: Arc::new(Semaphore::new(RADIO_SLOTS)),
@@ -384,6 +392,8 @@ impl AiEngine {
             info!(
                 lastfm = tagger.lastfm.is_some(),
                 musicbrainz = tagger.musicbrainz.is_some(),
+                listenbrainz = tagger.listenbrainz.is_some(),
+                deezer = tagger.deezer.is_some(),
                 "genre tagger started"
             );
             out.push(tokio::spawn(tagger.run(stop.clone())));
@@ -399,6 +409,8 @@ impl AiEngine {
             store: self.inner.store.clone(),
             lastfm: self.inner.lastfm.clone(),
             musicbrainz: self.inner.musicbrainz.clone(),
+            listenbrainz: self.inner.listenbrainz.clone(),
+            deezer: Some(self.inner.deezer.clone()),
             artist_ttl: self.inner.settings.cache_ttl,
             wake: self.inner.tagger_wake.clone(),
         }
@@ -519,6 +531,7 @@ pub(crate) mod test_util {
             spotify_client_secret: None,
             lastfm_api_key: None,
             musicbrainz_user_agent: None,
+            listenbrainz_token: None,
             ai_enabled: true,
             ollama_url: None,
             ollama_model: None,

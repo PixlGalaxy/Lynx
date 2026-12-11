@@ -2,7 +2,11 @@
 //! else its artist's.
 //! Strictly 1 request per second and a User-Agent with contact info (from the config).
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -14,8 +18,10 @@ const BASE: &str = "https://musicbrainz.org/ws/2";
 // v2: results cached before 1.2.0 missed the album and the ISRC tracks.
 const CACHE_NS: &str = "musicbrainz2";
 /// Album genres count a little less than the recording's own, the artist's less again.
-const GROUP_WEIGHT: f64 = 0.8;
-const ARTIST_WEIGHT: f64 = 0.6;
+pub(crate) const GROUP_WEIGHT: f64 = 0.8;
+pub(crate) const ARTIST_WEIGHT: f64 = 0.6;
+/// ISRCs per batch search (`isrc:A OR isrc:B ...`; one search answers up to 100 recordings).
+pub const ISRC_BATCH: usize = 25;
 /// "Busy" answers retried per request, waiting this long times the attempt (or `Retry-After`).
 const BUSY_RETRIES: u32 = 3;
 const BUSY_WAIT: Duration = Duration::from_secs(2);
@@ -117,6 +123,47 @@ impl MusicBrainz {
         Ok(tags)
     }
 
+    /// The recording (MusicBrainz id) of each ISRC that MusicBrainz knows, with one search per
+    /// [`ISRC_BATCH`] ISRCs instead of a lookup each. Keys are upper case.
+    pub async fn recordings_by_isrc(
+        &self,
+        isrcs: &[String],
+        c: &CancellationToken,
+    ) -> Result<HashMap<String, String>, ApiError> {
+        let mut out = HashMap::new();
+        for chunk in isrcs.chunks(ISRC_BATCH) {
+            let wanted: HashSet<String> = chunk.iter().map(|i| i.to_ascii_uppercase()).collect();
+            let q = wanted.iter().map(|i| format!("isrc:{i}")).collect::<Vec<_>>().join(" OR ");
+            let url = reqwest::Url::parse_with_params(
+                &format!("{BASE}/recording"),
+                &[("query", q.as_str()), ("limit", "100"), ("fmt", "json")],
+            )
+            .map_err(|e| ApiError::Api(e.to_string()))?;
+            let r: IsrcSearchResp = self.get(url.as_str(), c).await?;
+            for rec in r.recordings {
+                for isrc in rec.isrcs {
+                    let isrc = isrc.to_ascii_uppercase();
+                    if wanted.contains(&isrc) {
+                        out.entry(isrc).or_insert_with(|| rec.id.clone());
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Raw tags of a track found earlier by its ISRC (see [`Self::remember_isrc`]).
+    pub async fn cached_isrc(&self, isrc: &str) -> Option<Vec<(String, f64)>> {
+        let key = format!("isrc|{}", isrc.to_ascii_uppercase());
+        self.inner.store.cache_get::<Vec<(String, f64)>>(CACHE_NS, &key).await.ok().flatten()
+    }
+
+    /// Keep the raw tags found for an ISRC another way (ListenBrainz), as `recording_tags` would.
+    pub async fn remember_isrc(&self, isrc: &str, tags: &[(String, f64)]) {
+        let key = format!("isrc|{}", isrc.to_ascii_uppercase());
+        let _ = self.inner.store.cache_put(CACHE_NS, &key, &tags, self.inner.ttl).await;
+    }
+
     /// An artist's raw tags, cached (many tracks share an artist).
     async fn artist_tags(&self, id: &str, c: &CancellationToken) -> Result<Vec<(String, f64)>, ApiError> {
         let key = format!("artist|{id}");
@@ -169,13 +216,13 @@ impl MusicBrainz {
 }
 
 /// Some tag names a known genre.
-fn has_genre(tags: &[(String, f64)]) -> bool {
+pub(crate) fn has_genre(tags: &[(String, f64)]) -> bool {
     tags
         .iter()
         .any(|(t, _)| matches!(super::taxonomy::normalize_tag(t), super::taxonomy::TagMatch::Genres(g) if !g.is_empty()))
 }
 
-fn scaled(tags: Vec<(String, f64)>, by: f64) -> Vec<(String, f64)> {
+pub(crate) fn scaled(tags: Vec<(String, f64)>, by: f64) -> Vec<(String, f64)> {
     tags.into_iter().map(|(t, w)| (t, w * by)).collect()
 }
 
@@ -198,6 +245,19 @@ struct IsrcResp {
 struct SearchResp {
     #[serde(default)]
     recordings: Vec<SearchHit>,
+}
+
+#[derive(Deserialize, Default)]
+struct IsrcSearchResp {
+    #[serde(default)]
+    recordings: Vec<IsrcHit>,
+}
+
+#[derive(Deserialize)]
+struct IsrcHit {
+    id: String,
+    #[serde(default)]
+    isrcs: Vec<String>,
 }
 
 #[derive(Deserialize)]

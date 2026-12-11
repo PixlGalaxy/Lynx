@@ -39,6 +39,8 @@ pub struct Config {
     pub spotify_client_secret: Option<String>,
     pub lastfm_api_key: Option<String>,
     pub musicbrainz_user_agent: Option<String>,
+    /// ListenBrainz user token (`LISTENBRAINZ_TOKEN`): genres of many tracks per request.
+    pub listenbrainz_token: Option<String>,
 
     /// AI features (/radio, Like/Dislike, listening history). Ollama is optional on top of this:
     /// without it the radio uses only the recommendation algorithm.
@@ -128,6 +130,7 @@ impl Config {
             spotify_client_secret: optional("SPOTIFY_CLIENT_SECRET"),
             lastfm_api_key: optional("LASTFM_API_KEY"),
             musicbrainz_user_agent: optional("MUSICBRAINZ_USER_AGENT"),
+            listenbrainz_token: optional("LISTENBRAINZ_TOKEN"),
 
             ai_enabled: flag("AI_ENABLED", false)?,
             ollama_url: optional("OLLAMA_URL").map(|u| u.trim_end_matches('/').to_owned()),

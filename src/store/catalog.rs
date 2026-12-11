@@ -65,6 +65,7 @@ pub enum TagSource {
     Lastfm,
     Musicbrainz,
     Ollama,
+    Deezer,
 }
 
 impl TagSource {
@@ -73,6 +74,7 @@ impl TagSource {
             Self::Lastfm => "lastfm",
             Self::Musicbrainz => "musicbrainz",
             Self::Ollama => "ollama",
+            Self::Deezer => "deezer",
         }
     }
 
@@ -80,6 +82,7 @@ impl TagSource {
         match s {
             "musicbrainz" => Self::Musicbrainz,
             "ollama" => Self::Ollama,
+            "deezer" => Self::Deezer,
             _ => Self::Lastfm,
         }
     }

@@ -1,0 +1,265 @@
+//! Deezer client (no key needed): the genres of a track's album, the fallback when MusicBrainz has
+//! none for it. Deezer's genres are broad ("Latin Music", "Dance", "Rap/Hip Hop").
+//!
+//! A track is only taken when it is the same song: found by ISRC with the same ISRC and artist
+//! (Deezer answers an unknown ISRC with some other track), or by search with the same artist and
+//! title. Deezer allows 50 requests per 5 seconds per address; requests are spaced under it.
+
+use std::{sync::Arc, time::Duration};
+
+use serde::{de::DeserializeOwned, Deserialize};
+use tokio_util::sync::CancellationToken;
+
+use super::{limiter::RateLimiter, ApiError};
+use crate::{sources::text::normalize, store::Store};
+
+const BASE: &str = "https://api.deezer.com";
+const CACHE_NS: &str = "deezer";
+/// Deezer's "quota exceeded" error code: wait and retry.
+const QUOTA_CODE: i64 = 4;
+const QUOTA_RETRIES: u32 = 2;
+const QUOTA_WAIT: Duration = Duration::from_secs(5);
+
+#[derive(Clone)]
+pub struct Deezer {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    http: reqwest::Client,
+    store: Store,
+    ttl: Duration,
+    limiter: RateLimiter,
+}
+
+impl Deezer {
+    pub fn new(http: reqwest::Client, store: Store, ttl: Duration) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                http,
+                store,
+                ttl,
+                limiter: RateLimiter::new(Duration::from_millis(120)),
+            }),
+        }
+    }
+
+    /// Raw (tag, weight) of the track's album genres; empty when Deezer does not have the track
+    /// (or has no genres for its album).
+    pub async fn track_genres(
+        &self,
+        isrc: Option<&str>,
+        artist: &str,
+        title: &str,
+        c: &CancellationToken,
+    ) -> Result<Vec<(String, f64)>, ApiError> {
+        let key = match isrc {
+            Some(i) => format!("isrc|{}", i.to_ascii_uppercase()),
+            None => format!("q|{}|{}", normalize(artist), normalize(title)),
+        };
+        if let Ok(Some(hit)) = self.inner.store.cache_get::<Vec<(String, f64)>>(CACHE_NS, &key).await {
+            return Ok(hit);
+        }
+        let mut tags = Vec::new();
+        if let Some(album) = self.find_album(isrc, artist, title, c).await? {
+            let a: Album = self.get(&format!("{BASE}/album/{album}"), c).await?;
+            tags = a.genres.data.iter().flat_map(|g| genre_tags(&g.name)).collect();
+        }
+        let _ = self.inner.store.cache_put(CACHE_NS, &key, &tags, self.inner.ttl).await;
+        Ok(tags)
+    }
+
+    /// The album of the same song on Deezer.
+    async fn find_album(
+        &self,
+        isrc: Option<&str>,
+        artist: &str,
+        title: &str,
+        c: &CancellationToken,
+    ) -> Result<Option<u64>, ApiError> {
+        if let Some(isrc) = isrc {
+            let t: Track = self.get(&format!("{BASE}/track/isrc:{}", isrc.to_ascii_uppercase()), c).await?;
+            if t.isrc.eq_ignore_ascii_case(isrc) && t.has_artist(artist) {
+                return Ok(t.album.map(|a| a.id));
+            }
+        }
+        if artist.is_empty() || title.is_empty() {
+            return Ok(None);
+        }
+        let url = reqwest::Url::parse_with_params(
+            &format!("{BASE}/search"),
+            &[("q", format!("{artist} {title}").as_str()), ("limit", "10")],
+        )
+        .map_err(|e| ApiError::Api(e.to_string()))?;
+        let s: Search = self.get(url.as_str(), c).await?;
+        Ok(s.data
+            .into_iter()
+            .find(|t| t.has_artist(artist) && same_title(&t.title, title))
+            .and_then(|t| t.album.map(|a| a.id)))
+    }
+
+    async fn get<T: DeserializeOwned + Default>(&self, url: &str, c: &CancellationToken) -> Result<T, ApiError> {
+        let mut attempt = 0u32;
+        loop {
+            self.inner.limiter.acquire(c).await.map_err(|_| ApiError::Cancelled)?;
+            let req = self
+                .inner
+                .http
+                .get(url)
+                // Genre names in English ("Latin Music"), whatever the server's location.
+                .header(reqwest::header::ACCEPT_LANGUAGE, "en")
+                .timeout(Duration::from_secs(15))
+                .send();
+            let res = tokio::select! {
+                r = req => r.map_err(ApiError::from)?,
+                _ = c.cancelled() => return Err(ApiError::Cancelled),
+            };
+            if !res.status().is_success() {
+                return Err(ApiError::Http(format!("Deezer HTTP {}", res.status().as_u16())));
+            }
+            let v: serde_json::Value = tokio::select! {
+                r = res.json() => r.map_err(ApiError::from)?,
+                _ = c.cancelled() => return Err(ApiError::Cancelled),
+            };
+            // Errors come as HTTP 200 with {"error": {"code": n, ...}}; 800 is "no data".
+            match v.get("error").and_then(|e| e.get("code")).and_then(|c| c.as_i64()) {
+                None => return serde_json::from_value(v).map_err(|_| ApiError::Api("unexpected Deezer response".into())),
+                Some(QUOTA_CODE) if attempt < QUOTA_RETRIES => {
+                    attempt += 1;
+                    tokio::select! {
+                        _ = tokio::time::sleep(QUOTA_WAIT) => {}
+                        _ = c.cancelled() => return Err(ApiError::Cancelled),
+                    }
+                }
+                Some(QUOTA_CODE) => return Err(ApiError::Http("Deezer quota exceeded".into())),
+                Some(_) => return Ok(T::default()),
+            }
+        }
+    }
+}
+
+/// Tags of one Deezer genre name: "Rap/Hip Hop" -> rap, hip hop; "Latin Music" -> latin.
+fn genre_tags(name: &str) -> Vec<(String, f64)> {
+    let name = name.trim();
+    let name = name.strip_suffix(" Music").unwrap_or(name);
+    name.split('/')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| (s.to_lowercase(), 1.0))
+        .collect()
+}
+
+/// Same title, give or take a version note: one normalized title starts with the other.
+fn same_title(found: &str, wanted: &str) -> bool {
+    let (a, b) = (normalize(found), normalize(wanted));
+    !a.is_empty() && !b.is_empty() && (a.starts_with(&b) || b.starts_with(&a))
+}
+
+fn same_artist(found: &str, wanted: &str) -> bool {
+    let (a, b) = (normalize(found), normalize(wanted));
+    !a.is_empty() && !b.is_empty() && (a == b || a.contains(&b) || b.contains(&a))
+}
+
+#[derive(Deserialize, Default)]
+struct Track {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    isrc: String,
+    #[serde(default)]
+    artist: Option<Named>,
+    #[serde(default)]
+    contributors: Vec<Named>,
+    #[serde(default)]
+    album: Option<AlbumRef>,
+}
+
+impl Track {
+    /// The wanted artist is the track's artist or one of its contributors.
+    fn has_artist(&self, wanted: &str) -> bool {
+        self.artist.iter().chain(&self.contributors).any(|a| same_artist(&a.name, wanted))
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct Named {
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Deserialize, Default)]
+struct AlbumRef {
+    id: u64,
+}
+
+#[derive(Deserialize, Default)]
+struct Search {
+    #[serde(default)]
+    data: Vec<Track>,
+}
+
+#[derive(Deserialize, Default)]
+struct Album {
+    #[serde(default)]
+    genres: Genres,
+}
+
+#[derive(Deserialize, Default)]
+struct Genres {
+    #[serde(default)]
+    data: Vec<Named>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::taxonomy;
+
+    #[test]
+    fn deezer_genre_names_become_known_genres() {
+        assert_eq!(genre_tags("Rap/Hip Hop"), vec![("rap".into(), 1.0), ("hip hop".into(), 1.0)]);
+        assert_eq!(genre_tags("Latin Music"), vec![("latin".into(), 1.0)]);
+        for name in ["Pop", "Rap/Hip Hop", "Reggaeton", "Rock", "Dance", "R&B", "Alternative", "Electro", "Latin Music", "Metal", "Jazz", "Dubstep"] {
+            let (g, _) = taxonomy::normalize_weighted(&genre_tags(name), 5);
+            assert!(!g.is_empty(), "{name} gives no genre");
+        }
+        let (g, _) = taxonomy::normalize_weighted(&genre_tags("Films/Games"), 5);
+        assert!(g.is_empty(), "not a genre: {g:?}");
+    }
+
+    #[test]
+    fn only_the_same_song_counts() {
+        // Deezer answers an unknown ISRC with another track: other ISRC or artist, not taken.
+        let t: Track = serde_json::from_str(
+            r#"{"title":"Lernt sterben","isrc":"XXXXXXXXXXXX","artist":{"name":"Josef Brustmann"},"album":{"id":1}}"#,
+        )
+        .unwrap();
+        assert!(!t.has_artist("Bad Bunny"));
+        let t: Track = serde_json::from_str(
+            r#"{"title":"Glide","isrc":"X","artist":{"name":"Various Artists"},"contributors":[{"name":"Stephen Walking"}],"album":{"id":1}}"#,
+        )
+        .unwrap();
+        assert!(t.has_artist("Stephen Walking"), "a contributor counts");
+        assert!(same_title("Confundida?", "confundida?"));
+        assert!(same_title("Tengo Tu Love (Remix)", "Tengo Tu Love"));
+        assert!(!same_title("Lucid Recoil", "Something Else"));
+        assert!(!same_artist("KNo1", "Pixl"));
+    }
+
+    /// Live: `cargo test -- --ignored live_deezer --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_deezer_album_genres() {
+        let store = Store::open_in_memory().await.unwrap();
+        let dz = Deezer::new(reqwest::Client::new(), store, Duration::from_secs(60));
+        let c = CancellationToken::new();
+        let by_isrc = dz.track_genres(Some("QM6MZ2214875"), "Bad Bunny", "Moscow Mule", &c).await.unwrap();
+        println!("Moscow Mule: {by_isrc:?}");
+        assert!(by_isrc.iter().any(|(t, _)| t == "latin"));
+        let by_search = dz.track_genres(None, "Alleh", "confundida?", &c).await.unwrap();
+        println!("confundida?: {by_search:?}");
+        assert!(!by_search.is_empty());
+        let wrong = dz.track_genres(Some("XXXXXXXXXXXX"), "Bad Bunny", "No Existe Esta", &c).await.unwrap();
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+}
