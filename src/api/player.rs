@@ -108,6 +108,15 @@ impl ApiState {
         })
     }
 
+    /// Whether the panel state of `snap` shows the genres of track `key` (playing, up next, history).
+    pub fn shows_genres_of(snap: &PlayerSnapshot, key: &str) -> bool {
+        snap.current
+            .iter()
+            .chain(snap.upcoming.iter().take(GENRE_UPCOMING))
+            .chain(snap.history.iter())
+            .any(|e| track_key(&e.info) == key)
+    }
+
     /// Full panel state of a snapshot as `viewer` sees it.
     pub async fn api_state(&self, viewer: u64, snap: &PlayerSnapshot) -> ApiPlayerState {
         let guild = snap.guild_id;

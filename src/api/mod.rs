@@ -69,6 +69,8 @@ pub enum GuildEvent {
     User(u64),
     /// Operator notices changed (every socket): the ready `notices` message.
     Notices(serde_json::Value),
+    /// A track (its key) just got genres: players showing it resend their state.
+    Genres(String),
 }
 
 pub struct Options {
@@ -250,6 +252,24 @@ async fn count_request(req: axum::extract::Request, next: axum::middleware::Next
     next.run(req).await
 }
 
+/// A track that got genres: drop its cached "no genres" and tell the sockets, so the panel
+/// shows them while it plays instead of at the next player change.
+async fn forward_genres(api: ApiState, stop: tokio_util::sync::CancellationToken) {
+    let mut rx = api.app.ai.subscribe_tagged();
+    loop {
+        let key = tokio::select! {
+            _ = stop.cancelled() => return,
+            r = rx.recv() => match r {
+                Ok(key) => key,
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return,
+            },
+        };
+        api.genres.remove(&key);
+        let _ = api.events.send(GuildEvent::Genres(key));
+    }
+}
+
 pub async fn serve(state: AppState) -> Result<()> {
     let discord = Arc::new(LiveDiscord::new(&state.config, state.bots.clone())?);
     let api = ApiState::new(state.clone(), discord, Options::default())?;
@@ -267,6 +287,7 @@ pub async fn serve(state: AppState) -> Result<()> {
         });
     }
     tokio::spawn(notices::forward(api.clone(), state.shutdown.clone()));
+    tokio::spawn(forward_genres(api.clone(), state.shutdown.clone()));
     let app = router(api);
     let addr: SocketAddr = format!("{}:{}", state.config.http_host, state.config.http_port).parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;

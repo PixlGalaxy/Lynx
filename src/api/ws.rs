@@ -504,6 +504,12 @@ async fn run(
                         conn.state(player.as_ref().map(|p| &p.0)).await && conn.permissions().await
                     }
                     Ok(GuildEvent::Notices(msg)) => conn.push(msg),
+                    Ok(GuildEvent::Genres(key)) => match &player {
+                        Some((p, _)) if ApiState::shows_genres_of(&p.snapshot(), &key) => {
+                            conn.state(Some(p)).await
+                        }
+                        _ => true,
+                    },
                     Ok(_) => true,
                     Err(broadcast::error::RecvError::Lagged(_)) => conn.permissions().await,
                     Err(broadcast::error::RecvError::Closed) => false,

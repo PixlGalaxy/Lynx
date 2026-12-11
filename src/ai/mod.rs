@@ -23,7 +23,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use tokio::{
-    sync::{oneshot, watch, Notify, Semaphore},
+    sync::{broadcast, oneshot, watch, Notify, Semaphore},
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
@@ -306,6 +306,8 @@ pub(crate) struct EngineInner {
     pub deezer: deezer::Deezer,
     pub ollama: Option<ollama::Ollama>,
     pub tagger_wake: Arc<Notify>,
+    /// Keys of tracks that just got genres (the panel shows them at once).
+    pub tagged: broadcast::Sender<String>,
     pub radio_slots: Arc<Semaphore>,
 }
 
@@ -361,6 +363,7 @@ impl AiEngine {
                 deezer,
                 ollama,
                 tagger_wake: Arc::new(Notify::new()),
+                tagged: broadcast::channel(256).0,
                 radio_slots: Arc::new(Semaphore::new(RADIO_SLOTS)),
             }),
         }
@@ -413,6 +416,7 @@ impl AiEngine {
             deezer: Some(self.inner.deezer.clone()),
             artist_ttl: self.inner.settings.cache_ttl,
             wake: self.inner.tagger_wake.clone(),
+            tagged: Some(self.inner.tagged.clone()),
         }
     }
 
@@ -493,6 +497,11 @@ impl AiEngine {
             }
             self.inner.tagger_wake.notify_one();
         }
+    }
+
+    /// Keys of tracks as they get genres.
+    pub fn subscribe_tagged(&self) -> broadcast::Receiver<String> {
+        self.inner.tagged.subscribe()
     }
 
     /// Wake the tagger after tracks were added to the catalog elsewhere (e.g. `record_play`).

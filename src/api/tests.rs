@@ -2183,6 +2183,34 @@ async fn ws_ready(addr: std::net::SocketAddr, session: &str) -> (TestSocket, Val
     (socket, state)
 }
 
+/// A track that gets genres while it plays: the panels showing it get the new state at once
+/// (not after the genre cache expires); a track they do not show sends nothing.
+#[tokio::test]
+async fn genres_found_while_a_track_plays_reach_the_panel() {
+    use crate::store::{Tag, TagSource};
+    let h = harness().await;
+    h.fake.set_voice(ANA, Some(VOICE));
+    let (ana, _) = h.login("ana", Some(VOICE)).await;
+    detached_player(&h, VOICE, &["a", "b"]);
+    let addr = serve(&h).await;
+    let (mut a, state) = ws_ready(addr, &ana).await;
+    assert_eq!(state["state"]["current"]["genres"], json!([]), "{state}");
+    tokio::spawn(super::forward_genres(h.state.clone(), tokio_util::sync::CancellationToken::new()));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let store = &h.state.app.store;
+    let id = store.ensure_track(&crate::store::test_util::track("a")).await.unwrap();
+    let rock = Tag { tag: "rock".into(), weight: 1.0, source: TagSource::Musicbrainz };
+    store.write_track_tags(id, &[rock]).await.unwrap();
+    let tagged = h.state.app.ai.inner().tagged.clone();
+    tagged.send("zzz".into()).unwrap();
+    tagged.send("a".into()).unwrap();
+    let v = next_of(&mut a, "state").await;
+    assert_eq!(v["state"]["current"]["genres"], json!(["rock"]), "{v}");
+    let quiet = tokio::time::timeout(Duration::from_millis(300), next_of(&mut a, "state")).await;
+    assert!(quiet.is_err(), "only the shown track sends a state");
+}
+
 #[tokio::test]
 async fn seek_bar_hold_locks_the_others_until_released() {
     let h = harness().await;

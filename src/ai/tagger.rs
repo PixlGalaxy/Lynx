@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use tokio::sync::Notify;
+use tokio::sync::{broadcast, Notify};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
@@ -45,6 +45,8 @@ pub struct Tagger {
     pub(crate) deezer: Option<Deezer>,
     pub(crate) artist_ttl: Duration,
     pub(crate) wake: Arc<Notify>,
+    /// Told the key of each track that got genres.
+    pub(crate) tagged: Option<broadcast::Sender<String>>,
 }
 
 /// The tagging was stopped.
@@ -93,8 +95,14 @@ impl Tagger {
                 match r {
                     Ok(tags) => {
                         debug!(track = %t.key, tags = tags.len(), "tagged");
-                        if let Err(e) = self.store.write_track_tags(t.id, &tags).await {
-                            warn!(error = %e, "write_track_tags failed");
+                        match self.store.write_track_tags(t.id, &tags).await {
+                            Ok(()) if !tags.is_empty() => {
+                                if let Some(tx) = &self.tagged {
+                                    let _ = tx.send(t.key.clone());
+                                }
+                            }
+                            Ok(()) => {}
+                            Err(e) => warn!(error = %e, "write_track_tags failed"),
                         }
                     }
                     Err(e) => {
@@ -450,6 +458,7 @@ mod tests {
             deezer: None,
             artist_ttl: Duration::from_secs(60),
             wake: Arc::new(Notify::new()),
+            tagged: None,
         };
         assert!(!tagger.is_useful());
         let t = store.catalog_track(id).await.unwrap().unwrap();
