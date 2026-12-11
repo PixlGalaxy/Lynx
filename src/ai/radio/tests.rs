@@ -651,3 +651,26 @@ async fn prompt_picks_are_dominated_by_the_prompt_genres() {
         }
     }
 }
+
+/// Suggestions keep plain recordings: live takes, a cappellas, medleys and DJ mixes are dropped.
+#[test]
+fn only_plain_versions_are_suggested() {
+    use super::plain_version;
+    let min = |m: u64| Some(m * 60_000);
+    assert!(plain_version("Disconnected", min(4)));
+    assert!(plain_version("Vagrant (Smooth remix)", min(4)), "a remix is a song");
+    assert!(plain_version("Alive", min(3)), "'live' inside a word");
+    for odd in [
+        "Promesses (a cappella)",
+        "Medley old school Aventura",
+        "Sky Is Falling (Live at Tomorrowland)",
+        "Song - Live",
+        "Track (Extended Mix)",
+        "Mixmag Mix: Clever Title",
+        "Song (Instrumental)",
+    ] {
+        assert!(!plain_version(odd, min(4)), "{odd}");
+    }
+    assert!(!plain_version("Mega Mix", min(32)), "a 32-minute set");
+    assert!(plain_version("Unknown length", None));
+}

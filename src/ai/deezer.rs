@@ -1,5 +1,6 @@
 //! Deezer client (no key needed): the genres of a track's album, the fallback when MusicBrainz has
-//! none for it. Deezer's genres are broad ("Latin Music", "Dance", "Rap/Hip Hop").
+//! none for it (Deezer's genres are broad: "Latin Music", "Dance", "Rap/Hip Hop"), and for the
+//! radio the artists related to one and their top tracks.
 //!
 //! A track is only taken when it is the same song: found by ISRC with the same ISRC and artist
 //! (Deezer answers an unknown ISRC with some other track), or by search with the same artist and
@@ -10,11 +11,13 @@ use std::{sync::Arc, time::Duration};
 use serde::{de::DeserializeOwned, Deserialize};
 use tokio_util::sync::CancellationToken;
 
-use super::{limiter::RateLimiter, ApiError};
+use super::{lastfm::LfmTrack, limiter::RateLimiter, ApiError};
 use crate::{sources::text::normalize, store::Store};
 
 const BASE: &str = "https://api.deezer.com";
 const CACHE_NS: &str = "deezer";
+/// Radio suggestions change slowly: kept a day.
+const RADIO_TTL: Duration = Duration::from_secs(86_400);
 /// Deezer's "quota exceeded" error code: wait and retry.
 const QUOTA_CODE: i64 = 4;
 const QUOTA_RETRIES: u32 = 2;
@@ -67,6 +70,57 @@ impl Deezer {
         }
         let _ = self.inner.store.cache_put(CACHE_NS, &key, &tags, self.inner.ttl).await;
         Ok(tags)
+    }
+
+    /// Top tracks of up to `artists` artists related to `artist` (`per_artist` each), most related
+    /// first; score 0..1 by relation and rank. Empty when Deezer does not know the artist.
+    pub async fn related_top_tracks(
+        &self,
+        artist: &str,
+        artists: usize,
+        per_artist: usize,
+        c: &CancellationToken,
+    ) -> Result<Vec<LfmTrack>, ApiError> {
+        let key = format!("related|{}|{artists}|{per_artist}", normalize(artist));
+        if let Ok(Some(hit)) = self.inner.store.cache_get::<Vec<LfmTrack>>(CACHE_NS, &key).await {
+            return Ok(hit);
+        }
+        let mut out = Vec::new();
+        if let Some(id) = self.artist_id(artist, c).await? {
+            let related: List<ArtistHit> = self
+                .get(&format!("{BASE}/artist/{id}/related?limit={artists}"), c)
+                .await?;
+            let n = related.data.len().max(1) as f64;
+            for (i, r) in related.data.iter().take(artists).enumerate() {
+                let top: List<Track> = self
+                    .get(&format!("{BASE}/artist/{}/top?limit={per_artist}", r.id), c)
+                    .await?;
+                for (j, t) in top.data.into_iter().take(per_artist).enumerate() {
+                    out.push(LfmTrack {
+                        artist: t.artist.map(|a| a.name).unwrap_or_else(|| r.name.clone()),
+                        title: t.title,
+                        duration_ms: (t.duration > 0).then_some(t.duration * 1000),
+                        score: (1.0 - i as f64 / n) * (1.0 - 0.15 * j as f64),
+                    });
+                }
+            }
+        }
+        let _ = self.inner.store.cache_put(CACHE_NS, &key, &out, RADIO_TTL.min(self.inner.ttl)).await;
+        Ok(out)
+    }
+
+    /// Deezer's id of the artist named `name` (the same name, give or take spelling).
+    async fn artist_id(&self, name: &str, c: &CancellationToken) -> Result<Option<u64>, ApiError> {
+        let url = reqwest::Url::parse_with_params(&format!("{BASE}/search/artist"), &[("q", name), ("limit", "5")])
+            .map_err(|e| ApiError::Api(e.to_string()))?;
+        let found: List<ArtistHit> = self.get(url.as_str(), c).await?;
+        let wanted = normalize(name);
+        Ok(found
+            .data
+            .iter()
+            .find(|a| normalize(&a.name) == wanted)
+            .or_else(|| found.data.iter().find(|a| same_artist(&a.name, name)))
+            .map(|a| a.id))
     }
 
     /// The album of the same song on Deezer.
@@ -172,6 +226,9 @@ struct Track {
     contributors: Vec<Named>,
     #[serde(default)]
     album: Option<AlbumRef>,
+    /// Seconds.
+    #[serde(default)]
+    duration: u64,
 }
 
 impl Track {
@@ -196,6 +253,26 @@ struct AlbumRef {
 struct Search {
     #[serde(default)]
     data: Vec<Track>,
+}
+
+#[derive(Deserialize)]
+struct List<T> {
+    #[serde(default = "Vec::new")]
+    data: Vec<T>,
+}
+
+impl<T> Default for List<T> {
+    fn default() -> Self {
+        Self { data: Vec::new() }
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct ArtistHit {
+    #[serde(default)]
+    id: u64,
+    #[serde(default)]
+    name: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -244,6 +321,21 @@ mod tests {
         assert!(same_title("Tengo Tu Love (Remix)", "Tengo Tu Love"));
         assert!(!same_title("Lucid Recoil", "Something Else"));
         assert!(!same_artist("KNo1", "Pixl"));
+    }
+
+    /// Live: `cargo test -- --ignored live_deezer --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_deezer_related_artists() {
+        let store = Store::open_in_memory().await.unwrap();
+        let dz = Deezer::new(reqwest::Client::new(), store, Duration::from_secs(60));
+        let tracks = dz.related_top_tracks("Noisestorm", 4, 2, &CancellationToken::new()).await.unwrap();
+        for t in &tracks {
+            println!("{} - {} ({:?} ms) {:.2}", t.artist, t.title, t.duration_ms, t.score);
+        }
+        assert!(tracks.len() >= 6);
+        assert!(tracks.iter().all(|t| t.artist != "Noisestorm"));
+        assert!(tracks[0].score >= tracks[tracks.len() - 1].score);
     }
 
     /// Live: `cargo test -- --ignored live_deezer --nocapture`

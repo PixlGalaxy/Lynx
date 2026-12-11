@@ -38,6 +38,9 @@ pub struct Candidate {
     /// Final algorithmic score.
     pub score: f64,
     pub reason: Reason,
+    /// Where it was found, for the logs: "favorites", "discover", "catalog", "lastfm",
+    /// "listenbrainz", "deezer".
+    pub origin: &'static str,
 }
 
 impl Candidate {
@@ -413,6 +416,7 @@ pub(crate) mod tests {
             base: score,
             score,
             reason: Reason::new(ReasonKey::YourFavorite),
+            origin: "test",
         }
     }
 

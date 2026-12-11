@@ -16,7 +16,7 @@ use tracing::debug;
 
 use super::{
     candidates::{self, cid, Candidate, Filters, Source},
-    lastfm::LastFm,
+    lastfm::{LastFm, LfmTrack},
     ollama::{LlmSlot, Ollama, Patience, SelectStage},
     queries, tagger,
     taste::{self, compute_vector},
@@ -155,9 +155,9 @@ pub(crate) async fn run(
         }
     }
 
-    // --- Last.fm: similar to favorites, top tracks of the requested genres -----------------
+    // --- Suggestions: like the favorites (every source), top tracks of the requested genres ----
+    cands.extend(similar_candidates(e, req.owner_id, c).await?);
     if let Some(lfm) = &e.lastfm {
-        cands.extend(similar_candidates(e, lfm, req.owner_id, c).await?);
         if let Some(p) = prompt {
             cands.extend(genre_candidates(lfm, &prompt_genres, Reason::matches_prompt(p), c).await?);
         }
@@ -173,6 +173,11 @@ pub(crate) async fn run(
             Err(RadioError::NoCandidates)
         };
     }
+    let mut by_origin: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for cand in &cands {
+        *by_origin.entry(cand.origin).or_default() += 1;
+    }
+    debug!(candidates = ?by_origin, "radio: candidates by source");
     let ordered = candidates::interleave(cands, &quotas);
     let pool = candidates::pool(ordered, (n * 2).clamp(12, 40), 3);
 
@@ -198,6 +203,15 @@ pub(crate) async fn run(
     let ordered: Vec<Candidate> = order.into_iter().map(|i| pool[i].clone()).collect();
     let ordered = candidates::enforce_mix(ordered, &quotas, n);
     let ordered = candidates::diversify(ordered, 2, 10);
+    debug!(
+        order = %ordered
+            .iter()
+            .take(n)
+            .map(|c| format!("{} - {} [{}]", c.artist, c.title, c.origin))
+            .collect::<Vec<_>>()
+            .join(" | "),
+        "radio: order"
+    );
 
     // --- Resolve on YouTube ----------------------------------------------------------------
     set(phase, AiPhase::Resolving);
@@ -312,6 +326,11 @@ fn from_catalog(t: CatalogTrack, source: Source, base: f64, reason: Reason) -> O
         base,
         score: base,
         reason,
+        origin: match source {
+            Source::Favorite => "favorites",
+            Source::Discover => "discover",
+            Source::Prompt | Source::Similar => "catalog",
+        },
     })
 }
 
@@ -451,14 +470,13 @@ async fn popular_candidates(
     Ok(out)
 }
 
-/// Last.fm suggestions from the owner's top tracks, likes and top artist. Unresolved (no YouTube
-/// id yet); only the ones that make the final cut get resolved.
-async fn similar_candidates(
-    e: &EngineInner,
-    lfm: &LastFm,
-    owner: u64,
-    c: &CancellationToken,
-) -> Result<Vec<Candidate>, RadioError> {
+/// Tracks like the owner's favorites, from every suggestion source set up: Last.fm similar
+/// tracks and artists (only with `LASTFM_API_KEY`), ListenBrainz's radio of the favorite artists
+/// (only with `LISTENBRAINZ_TOKEN`) and Deezer's artists related to the most played ones (unless
+/// `DEEZER_ENABLED=false`).
+/// Unresolved (no YouTube id yet); only the ones that make the final cut get resolved. Odd
+/// versions (live, a cappella, medleys, DJ mixes) are left out.
+async fn similar_candidates(e: &EngineInner, owner: u64, c: &CancellationToken) -> Result<Vec<Candidate>, RadioError> {
     let store = &e.store;
     let top = store.history_entries(owner, 10).await?;
     let mut seeds: Vec<CatalogTrack> = top.iter().take(3).map(|h| h.track.clone()).collect();
@@ -471,23 +489,7 @@ async fn similar_candidates(
             seeds.push(t);
         }
     }
-    let mut out = Vec::new();
-    for seed in &seeds {
-        let (artist, title) = tagger::lookup_names(seed);
-        if artist.is_empty() || title.is_empty() {
-            continue;
-        }
-        for s in skip(lfm.similar_tracks(&artist, &title, 8, c).await)? {
-            out.push(lfm_candidate(
-                s.artist,
-                s.title,
-                s.duration_ms,
-                s.score,
-                Reason::because_you_like(&artist),
-            ));
-        }
-    }
-    // The owner's most frequent artist -> similar artists -> their top tracks.
+    // The owner's artists, most played first.
     let mut counts: HashMap<String, (usize, String)> = HashMap::new();
     for h in &top {
         let (artist, _) = tagger::lookup_names(&h.track);
@@ -495,22 +497,62 @@ async fn similar_candidates(
             counts.entry(normalize(&artist)).or_insert((0, artist)).0 += 1;
         }
     }
-    if let Some((_, (_, artist))) = counts
-        .into_iter()
-        .max_by_key(|(k, (n, _))| (*n, std::cmp::Reverse(k.clone())))
-    {
-        for (sim, m) in skip(lfm.similar_artists(&artist, 4, c).await)? {
-            for t in skip(lfm.artist_top_tracks(&sim, 2, c).await)? {
-                out.push(lfm_candidate(
-                    t.artist,
-                    t.title,
-                    t.duration_ms,
-                    m * (0.5 + 0.5 * t.score),
-                    Reason::because_you_like(&artist),
-                ));
+    let mut top_artists: Vec<(usize, String, String)> = counts.into_iter().map(|(k, (n, a))| (n, k, a)).collect();
+    top_artists.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let top_artists: Vec<String> = top_artists.into_iter().map(|(_, _, a)| a).collect();
+
+    let mut out = Vec::new();
+    let mut found = (0usize, 0usize, 0usize);
+    if let Some(lfm) = &e.lastfm {
+        for seed in &seeds {
+            let (artist, title) = tagger::lookup_names(seed);
+            if artist.is_empty() || title.is_empty() {
+                continue;
+            }
+            for s in skip(lfm.similar_tracks(&artist, &title, 8, c).await)? {
+                out.push(suggested(s, "lastfm", Reason::because_you_like(&artist)));
+                found.0 += 1;
+            }
+        }
+        if let Some(artist) = top_artists.first() {
+            for (sim, m) in skip(lfm.similar_artists(artist, 4, c).await)? {
+                for mut t in skip(lfm.artist_top_tracks(&sim, 2, c).await)? {
+                    t.score = m * (0.5 + 0.5 * t.score);
+                    out.push(suggested(t, "lastfm", Reason::because_you_like(artist)));
+                    found.0 += 1;
+                }
             }
         }
     }
+    if let Some(lb) = &e.listenbrainz {
+        let mut seen = HashSet::new();
+        for seed in &seeds {
+            let (artist, _) = tagger::lookup_names(seed);
+            if artist.is_empty() || !seen.insert(normalize(&artist)) || seen.len() > LB_SEED_ARTISTS {
+                continue;
+            }
+            for t in skip(lb.artist_radio(&artist, c).await)?.into_iter().take(LB_TRACKS_PER_ARTIST) {
+                out.push(suggested(t, "listenbrainz", Reason::because_you_like(&artist)));
+                found.1 += 1;
+            }
+        }
+    }
+    if let Some(dz) = &e.deezer {
+        for artist in top_artists.iter().take(DEEZER_SEED_ARTISTS) {
+            for t in skip(dz.related_top_tracks(artist, 4, 2, c).await)? {
+                out.push(suggested(t, "deezer", Reason::because_you_like(artist)));
+                found.2 += 1;
+            }
+        }
+    }
+    out.retain(|cand| plain_version(&cand.title, cand.duration_ms));
+    debug!(
+        lastfm = found.0,
+        listenbrainz = found.1,
+        deezer = found.2,
+        kept = out.len(),
+        "radio: tracks like the favorites"
+    );
     // Genres from the artist cache, when the tagger already saw these artists.
     for cand in out.iter_mut() {
         if let Ok(Some(tags)) = store.artist_tags(&cand.artist, e.settings.cache_ttl).await {
@@ -518,6 +560,27 @@ async fn similar_candidates(
         }
     }
     Ok(out)
+}
+
+/// Favorite artists whose ListenBrainz radio is asked, and tracks taken from each.
+const LB_SEED_ARTISTS: usize = 3;
+const LB_TRACKS_PER_ARTIST: usize = 12;
+/// Most played artists whose related artists are asked on Deezer.
+const DEEZER_SEED_ARTISTS: usize = 2;
+/// Longer than this is a mix or a set, not a song.
+const MAX_SUGGESTED_MS: u64 = 12 * 60 * 1000;
+
+/// A plain recording of the song: not live, a cappella, a medley, a karaoke or a DJ mix.
+fn plain_version(title: &str, duration_ms: Option<u64>) -> bool {
+    if duration_ms.is_some_and(|d| d > MAX_SUGGESTED_MS) {
+        return false;
+    }
+    let t = format!(" {} ", title.to_lowercase());
+    const ODD: [&str; 16] = [
+        "a cappella", "acapella", "a capella", "medley", "instrumental", "karaoke", "(live", "[live",
+        " - live", "live at ", "live from ", "extended mix", "continuous mix", "dj mix", "megamix", "full album",
+    ];
+    !ODD.iter().any(|w| t.contains(w)) && !t.contains("mixmag") && !t.contains("interview")
 }
 
 /// Popular Last.fm tracks for the first requested genres (unresolved, like the similar ones).
@@ -537,6 +600,7 @@ async fn genre_candidates(
                 t.duration_ms,
                 weight * (0.5 + 0.5 * t.score),
                 reason.clone(),
+                "lastfm",
             );
             cand.source = Source::Prompt;
             cand.genres = vec![((*g).to_owned(), 1.0)];
@@ -546,19 +610,31 @@ async fn genre_candidates(
     Ok(out)
 }
 
-/// Last.fm errors only drop that suggestion source; cancellation ends the job.
+/// A failed lookup only drops that suggestion source; cancellation ends the job.
 fn skip<T>(r: Result<Vec<T>, ApiError>) -> Result<Vec<T>, RadioError> {
     match r {
         Ok(v) => Ok(v),
         Err(ApiError::Cancelled) => Err(RadioError::Cancelled),
         Err(err) => {
-            debug!(error = %err, "Last.fm lookup failed");
+            debug!(error = %err, "radio suggestion lookup failed");
             Ok(Vec::new())
         }
     }
 }
 
-fn lfm_candidate(artist: String, title: String, duration_ms: Option<u64>, score: f64, reason: Reason) -> Candidate {
+/// A suggestion of `origin` as a candidate (see [`lfm_candidate`]).
+fn suggested(t: LfmTrack, origin: &'static str, reason: Reason) -> Candidate {
+    lfm_candidate(t.artist, t.title, t.duration_ms, t.score, reason, origin)
+}
+
+fn lfm_candidate(
+    artist: String,
+    title: String,
+    duration_ms: Option<u64>,
+    score: f64,
+    reason: Reason,
+    origin: &'static str,
+) -> Candidate {
     Candidate {
         source: Source::Similar,
         track_id: None,
@@ -571,6 +647,7 @@ fn lfm_candidate(artist: String, title: String, duration_ms: Option<u64>, score:
         base: score,
         score,
         reason,
+        origin,
     }
 }
 

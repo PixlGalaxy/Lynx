@@ -1111,6 +1111,7 @@ mod tests {
             lastfm_api_key: None,
             musicbrainz_user_agent: None,
             listenbrainz_token: None,
+            deezer_enabled: false,
             ai_enabled: false,
             ollama_url: None,
             ollama_model: None,

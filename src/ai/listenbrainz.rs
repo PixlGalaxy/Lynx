@@ -1,6 +1,7 @@
 //! ListenBrainz client (optional: `LISTENBRAINZ_TOKEN`, a free account's user token). Genres: the
 //! MusicBrainz tags of many recordings at once (each one's own, its album's and its artists'), so
-//! a playlist is tagged with a few requests instead of several per track.
+//! a playlist is tagged with a few requests instead of several per track. Radio: tracks of an
+//! artist and of similar artists (LB Radio).
 //!
 //! ListenBrainz allows 30 requests per 10 seconds per token; requests are spaced to stay under it.
 
@@ -10,6 +11,7 @@ use serde::{de::DeserializeOwned, Deserialize};
 use tokio_util::sync::CancellationToken;
 
 use super::{
+    lastfm::LfmTrack,
     limiter::RateLimiter,
     musicbrainz::{has_genre, scaled, ARTIST_WEIGHT, GROUP_WEIGHT},
     ApiError,
@@ -67,7 +69,51 @@ impl ListenBrainz {
         Ok(out)
     }
 
+    /// LB Radio for an artist ("medium" mode: the artist and similar ones, popular tracks first
+    /// mixed with less known ones). Score 0..1 by position. Empty when ListenBrainz does not know
+    /// the artist.
+    pub async fn artist_radio(&self, artist: &str, c: &CancellationToken) -> Result<Vec<LfmTrack>, ApiError> {
+        // The prompt syntax uses parentheses and colons; an artist name may not.
+        let name: String = artist
+            .chars()
+            .map(|ch| if matches!(ch, '(' | ')' | ':' | '#') { ' ' } else { ch })
+            .collect();
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = reqwest::Url::parse_with_params(
+            &format!("{BASE}/explore/lb-radio"),
+            &[("prompt", format!("artist:({name})").as_str()), ("mode", "medium")],
+        )
+        .map_err(|e| ApiError::Api(e.to_string()))?;
+        let Some(r): Option<RadioResp> = self.fetch(url.as_str(), c).await? else {
+            return Ok(Vec::new());
+        };
+        let tracks = r.payload.jspf.playlist.track;
+        let n = tracks.len().max(1) as f64;
+        Ok(tracks
+            .into_iter()
+            .enumerate()
+            .filter(|(_, t)| !t.creator.is_empty() && !t.title.is_empty())
+            .map(|(i, t)| LfmTrack {
+                artist: t.creator,
+                title: t.title,
+                duration_ms: t.duration.filter(|d| *d > 0),
+                score: 1.0 - 0.5 * i as f64 / n,
+            })
+            .collect())
+    }
+
     async fn get<T: DeserializeOwned>(&self, url: &str, c: &CancellationToken) -> Result<T, ApiError> {
+        self.fetch(url, c)
+            .await?
+            .ok_or_else(|| ApiError::Http("ListenBrainz: not found".into()))
+    }
+
+    /// One request; None when ListenBrainz answers 400 / 404 (an artist or recording it does not
+    /// know).
+    async fn fetch<T: DeserializeOwned>(&self, url: &str, c: &CancellationToken) -> Result<Option<T>, ApiError> {
         let mut attempt = 0u32;
         loop {
             self.inner.limiter.acquire(c).await.map_err(|_| ApiError::Cancelled)?;
@@ -85,10 +131,11 @@ impl ListenBrainz {
             match res.status().as_u16() {
                 200..=299 => {
                     return tokio::select! {
-                        r = res.json::<T>() => r.map_err(ApiError::from),
+                        r = res.json::<T>() => r.map(Some).map_err(ApiError::from),
                         _ = c.cancelled() => Err(ApiError::Cancelled),
                     };
                 }
+                400 | 404 => return Ok(None),
                 429 if attempt < BUSY_RETRIES => {
                     attempt += 1;
                     let wait = reset_in(&res).unwrap_or(Duration::from_secs(5)).min(MAX_BUSY_WAIT);
@@ -108,6 +155,41 @@ impl ListenBrainz {
 fn reset_in(res: &reqwest::Response) -> Option<Duration> {
     let secs: u64 = res.headers().get("x-ratelimit-reset-in")?.to_str().ok()?.trim().parse().ok()?;
     Some(Duration::from_secs(secs + 1))
+}
+
+#[derive(Deserialize, Default)]
+struct RadioResp {
+    #[serde(default)]
+    payload: RadioPayload,
+}
+
+#[derive(Deserialize, Default)]
+struct RadioPayload {
+    #[serde(default)]
+    jspf: Jspf,
+}
+
+#[derive(Deserialize, Default)]
+struct Jspf {
+    #[serde(default)]
+    playlist: JspfPlaylist,
+}
+
+#[derive(Deserialize, Default)]
+struct JspfPlaylist {
+    #[serde(default)]
+    track: Vec<JspfTrack>,
+}
+
+#[derive(Deserialize, Default)]
+struct JspfTrack {
+    #[serde(default)]
+    creator: String,
+    #[serde(default)]
+    title: String,
+    /// Milliseconds.
+    #[serde(default)]
+    duration: Option<u64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -204,6 +286,21 @@ mod tests {
         };
         assert_eq!(only_artist.best(), vec![("reggaeton".into(), 0.6), ("latin".into(), 0.3)]);
         assert!(Tags::default().best().is_empty());
+    }
+
+    /// Live: `LISTENBRAINZ_TOKEN=... cargo test -- --ignored live_listenbrainz --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_listenbrainz_artist_radio() {
+        let token = std::env::var("LISTENBRAINZ_TOKEN").expect("LISTENBRAINZ_TOKEN");
+        let lb = ListenBrainz::new(reqwest::Client::new(), Some(&token)).unwrap();
+        let c = CancellationToken::new();
+        let tracks = lb.artist_radio("Noisestorm", &c).await.unwrap();
+        for t in tracks.iter().take(10) {
+            println!("{} - {} ({:?} ms) {:.2}", t.artist, t.title, t.duration_ms, t.score);
+        }
+        assert!(tracks.len() >= 10);
+        assert!(lb.artist_radio("zzqx no such artist qqzz", &c).await.unwrap().is_empty());
     }
 
     /// Live: `LISTENBRAINZ_TOKEN=... cargo test -- --ignored live_listenbrainz --nocapture`

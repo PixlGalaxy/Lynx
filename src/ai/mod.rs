@@ -303,7 +303,7 @@ pub(crate) struct EngineInner {
     pub lastfm: Option<lastfm::LastFm>,
     pub musicbrainz: Option<musicbrainz::MusicBrainz>,
     pub listenbrainz: Option<listenbrainz::ListenBrainz>,
-    pub deezer: deezer::Deezer,
+    pub deezer: Option<deezer::Deezer>,
     pub ollama: Option<ollama::Ollama>,
     pub tagger_wake: Arc<Notify>,
     /// Keys of tracks that just got genres (the panel shows them at once).
@@ -336,7 +336,9 @@ impl AiEngine {
             ttl,
         );
         let listenbrainz = listenbrainz::ListenBrainz::new(http.clone(), config.listenbrainz_token.as_deref());
-        let deezer = deezer::Deezer::new(http.clone(), store.clone(), ttl);
+        let deezer = config
+            .deezer_enabled
+            .then(|| deezer::Deezer::new(http.clone(), store.clone(), ttl));
         let ollama = match (config.ai_enabled, &config.ollama_url, &config.ollama_model) {
             (true, Some(url), Some(model)) => Some(ollama::Ollama::new(
                 http.clone(),
@@ -413,7 +415,7 @@ impl AiEngine {
             lastfm: self.inner.lastfm.clone(),
             musicbrainz: self.inner.musicbrainz.clone(),
             listenbrainz: self.inner.listenbrainz.clone(),
-            deezer: Some(self.inner.deezer.clone()),
+            deezer: self.inner.deezer.clone(),
             artist_ttl: self.inner.settings.cache_ttl,
             wake: self.inner.tagger_wake.clone(),
             tagged: Some(self.inner.tagged.clone()),
@@ -541,6 +543,7 @@ pub(crate) mod test_util {
             lastfm_api_key: None,
             musicbrainz_user_agent: None,
             listenbrainz_token: None,
+            deezer_enabled: false,
             ai_enabled: true,
             ollama_url: None,
             ollama_model: None,

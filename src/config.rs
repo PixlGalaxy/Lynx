@@ -41,6 +41,8 @@ pub struct Config {
     pub musicbrainz_user_agent: Option<String>,
     /// ListenBrainz user token (`LISTENBRAINZ_TOKEN`): genres of many tracks per request.
     pub listenbrainz_token: Option<String>,
+    /// Deezer (no key): genres MusicBrainz lacks, and radio suggestions (`DEEZER_ENABLED`, default on).
+    pub deezer_enabled: bool,
 
     /// AI features (/radio, Like/Dislike, listening history). Ollama is optional on top of this:
     /// without it the radio uses only the recommendation algorithm.
@@ -131,6 +133,7 @@ impl Config {
             lastfm_api_key: optional("LASTFM_API_KEY"),
             musicbrainz_user_agent: optional("MUSICBRAINZ_USER_AGENT"),
             listenbrainz_token: optional("LISTENBRAINZ_TOKEN"),
+            deezer_enabled: flag("DEEZER_ENABLED", true)?,
 
             ai_enabled: flag("AI_ENABLED", false)?,
             ollama_url: optional("OLLAMA_URL").map(|u| u.trim_end_matches('/').to_owned()),
