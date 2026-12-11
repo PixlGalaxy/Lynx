@@ -24,6 +24,7 @@ use std::{
 
 use serde_json::{json, Value};
 use tokio::{sync::broadcast, time::Instant};
+use tracing::debug;
 use uuid::Uuid;
 
 use super::{auth::Member, error::ApiResult, ApiState};
@@ -278,8 +279,15 @@ impl ApiState {
             track,
         };
         let outcome = self.seek_holds.acquire(&scope, req, Instant::now(), epoch_ms());
-        if let Acquire::Granted(hold) = &outcome {
-            self.watch_hold(scope, hold.clone(), player);
+        let user = m.user_id();
+        match &outcome {
+            Acquire::Granted(hold) => {
+                debug!(user, channel, "seek bar held");
+                self.watch_hold(scope, hold.clone(), player);
+            }
+            Acquire::Busy(h) => debug!(user, channel, holder = h.user_id, "seek bar refused: someone else is moving it"),
+            Acquire::Cooldown => debug!(user, channel, "seek bar refused: just released by its time limit"),
+            Acquire::Kept(_) => {}
         }
         Ok(outcome)
     }
@@ -300,7 +308,9 @@ impl ApiState {
             loop {
                 tokio::select! {
                     _ = &mut deadline => {
-                        st.seek_holds.expire(&scope, hold.id, Instant::now());
+                        if st.seek_holds.expire(&scope, hold.id, Instant::now()) {
+                            debug!(user = hold.user_id, "seek bar released by its time limit; the drag's seek still goes through");
+                        }
                         return;
                     }
                     ev = events.recv() => {

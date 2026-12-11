@@ -93,8 +93,6 @@
     "live": "Live",
     "seek": "Seek",
     "seekLocked": "{{name}} is moving the bar",
-    "seekReleased": "Released after 5 seconds",
-    "seekWait": "Wait a moment before moving the bar again.",
     "like": "Like",
     "liked": "Liked",
     "dislike": "Dislike",

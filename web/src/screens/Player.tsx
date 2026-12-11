@@ -25,7 +25,6 @@ import { NowPlayingSource, SourceDot } from '../components/ListSource'
 import { AnnoyedFaces, Confetti } from '../components/Reactions'
 import { AiChip, AiTag, TrackReasonLine } from '../components/TrackBits'
 import { InfoPopover } from '../components/InfoPopover'
-import { useToast } from '../components/Toasts'
 import { Artwork, Avatar, Button, Card, Chip, ConfirmButton, HelpTitle, IconButton, Notice, Slider, Tag } from '../components/ui'
 import { api } from '../lib/api'
 import { cx, fmtTime } from '../lib/format'
@@ -67,13 +66,13 @@ function EmptyChannelBanner({ deadline }: { deadline: number | null }) {
 /**
  * Progress bar. Dragging it takes the channel's seek-bar hold (`seek_hold` on the socket) so the
  * others see it disabled with "<name> is moving the bar"; the release seeks and frees it. The
- * server ends a hold after 5 s: the drag is then cancelled (the bar snaps back to the live
- * position) with a short notice.
+ * server ends a hold after 5 s, and refuses one for a moment after that: the drag goes on all the
+ * same and its release still seeks there (only someone else holding the bar refuses a seek).
+ * When someone else takes the bar meanwhile, the drag is cancelled.
  */
 function SeekBar({ state }: { state: PlayerState }) {
   const { t } = useTranslation()
   const { anchor, setAnchor, channelId, permissions, run, refresh, user, sendSocket, onSeekHold } = useLynx()
-  const toast = useToast()
   const position = usePosition(state, anchor)
   const [drag, setDrag] = useState<number | null>(null)
   // The drag in progress: whether the server granted the hold, and when.
@@ -105,12 +104,17 @@ function SeekBar({ state }: { state: PlayerState }) {
           return
         }
         if (verdict === 'wait') return
+        // Our hold ran out (5 s), or was refused just after that: nobody else has the bar, so the
+        // drag goes on without it and the release still seeks.
         const timedOut = d.granted && !msg.holder && releasedByTimeout(d.grantedAt, performance.now())
+        const cooldown = !d.granted && msg.denied && !msg.holder
+        if (timedOut || cooldown) {
+          dragging.current = { granted: false, grantedAt: null }
+          return
+        }
         endDrag()
-        if (timedOut) toast.push('info', t('player.seekReleased'))
-        else if (msg.denied && !msg.holder) toast.push('info', t('player.seekWait'))
       }),
-    [onSeekHold, user.id, endDrag, toast, t],
+    [onSeekHold, user.id, endDrag],
   )
 
   if (duration == null) {

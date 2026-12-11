@@ -287,6 +287,7 @@ pub async fn seek(State(st): State<ApiState>, m: Member, Body(b): Body<SeekBody>
         .seek_holds
         .check_seek(&scope, m.user_id(), tokio::time::Instant::now())
     {
+        tracing::debug!(user = m.user_id(), holder = hold.user_id, "seek refused: someone else is moving the bar");
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "seek_held",

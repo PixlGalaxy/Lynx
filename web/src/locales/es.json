@@ -93,8 +93,6 @@
     "live": "En vivo",
     "seek": "Posición",
     "seekLocked": "{{name}} está moviendo la barra",
-    "seekReleased": "Se soltó tras 5 segundos",
-    "seekWait": "Espera un momento antes de volver a mover la barra.",
     "like": "Me gusta",
     "liked": "Te gusta",
     "dislike": "No me gusta",
