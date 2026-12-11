@@ -1826,4 +1826,144 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(root);
     }
+
+    /// Plays `input` to its end through symphonia (with a seek forward and back first), on a
+    /// plain thread. Returns the last decoded timestamp in seconds.
+    async fn play_to_end(input: Input) -> f64 {
+        use symphonia::core::formats::{SeekMode, SeekTo};
+        use symphonia::core::units::Time;
+
+        let input = input
+            .make_playable_async(
+                songbird::input::codecs::get_codec_registry(),
+                songbird::input::codecs::get_probe(),
+            )
+            .await
+            .unwrap();
+        let Input::Live(songbird::input::LiveInput::Parsed(mut parsed), _) = input else {
+            panic!("not parsed");
+        };
+        on_plain_thread(move || {
+            let track = parsed.track_id;
+            let tb = parsed.format.tracks().iter().find(|t| t.id == track).unwrap().codec_params.time_base.unwrap();
+            for secs in [90.0, 2.0] {
+                let to = SeekTo::Time { time: Time::from(secs), track_id: Some(track) };
+                parsed.format.seek(SeekMode::Accurate, to).unwrap();
+                parsed.decoder.reset();
+            }
+            let mut last = 0;
+            loop {
+                match parsed.format.next_packet() {
+                    Ok(p) if p.track_id() == track => {
+                        parsed.decoder.decode(&p).unwrap();
+                        last = p.ts();
+                    }
+                    Ok(_) => {}
+                    Err(symphonia::core::errors::Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                    Err(e) => panic!("decode failed at {}s: {e}", tb.calc_time(last).seconds),
+                }
+            }
+            let t = tb.calc_time(last);
+            t.seconds as f64 + t.frac
+        })
+        .await
+        .unwrap()
+    }
+
+    /// Live: a real YouTube track saved to disk, then played from it with a dead URL (no network);
+    /// then only its first MiB saved and a URL YouTube refuses, replaced by a fresh one.
+    /// `cargo test -- --ignored live_saved_audio --nocapture`
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn live_saved_audio() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Instant;
+
+        use crate::{
+            player::heads::{lookup, Fetched, HeadKey, Heads},
+            procs::{ProcOwner, ProcessRegistry, StreamDirs},
+            sources::ytdlp::Ytdlp,
+        };
+
+        const ID: &str = "dQw4w9WgXcQ";
+        let root = std::env::temp_dir().join(format!("lynx-saved-{}", uuid::Uuid::new_v4()));
+        let http = reqwest::Client::new();
+        let y = Ytdlp::new(
+            root.join("bin"),
+            ProcessRegistry::new(),
+            StreamDirs::new(root.join("streams"), 100),
+            http.clone(),
+            2,
+            None,
+        );
+        let owner = ProcOwner::new(1, 2, Some(uuid::Uuid::new_v4()));
+        let url = format!("https://www.youtube.com/watch?v={ID}");
+        let t = Instant::now();
+        let stream = y.resolve_stream(&url, ID, &owner).await.unwrap();
+        println!("resolved in {:?}", t.elapsed());
+        let key = HeadKey::of(ID, &stream).expect("a direct stream with clen");
+
+        // 1. Save it whole.
+        let dir = root.join("audio");
+        let t = Instant::now();
+        let fetched = Heads::new().fetch(&http, &stream, &key, &dir).await.unwrap();
+        assert!(matches!(fetched, Fetched::Downloaded(_)));
+        let whole = lookup(&dir, &key).await.unwrap();
+        assert_eq!(whole.len, key.len);
+        println!("saved {} KiB in {:?}", whole.len / 1024, t.elapsed());
+
+        // 2. Play it from disk; the URL leads nowhere, so any network read would fail.
+        let mut dead = stream.clone();
+        dead.url = format!("http://127.0.0.1:9/videoplayback?{}", reqwest::Url::parse(&stream.url).unwrap().query().unwrap());
+        let t = Instant::now();
+        let end = play_to_end(super::super::playback::http_input(http.clone(), &dead, Some(whole.clone()), None)).await;
+        println!("played from disk to {end:.1}s in {:?}", t.elapsed());
+        assert!(end > 200.0);
+
+        // 3. Only the first MiB on disk, and a URL YouTube refuses (its `expire` no longer matches
+        //    the signature): the rest streams through a fresh URL.
+        let part_dir = root.join("part");
+        std::fs::create_dir_all(&part_dir).unwrap();
+        let bytes = std::fs::read(&whole.path).unwrap();
+        let part = HeadFile { path: part_dir.join(key.file_name()), len: 1024 * 1024 };
+        std::fs::write(&part.path, &bytes[..part.len as usize]).unwrap();
+        let mut refused = stream.clone();
+        let mut u = reqwest::Url::parse(&stream.url).unwrap();
+        let pairs: Vec<(String, String)> = u
+            .query_pairs()
+            .map(|(k, v)| {
+                let v = if k == "expire" { "1000000000".into() } else { v.into_owned() };
+                (k.into_owned(), v)
+            })
+            .collect();
+        u.query_pairs_mut().clear().extend_pairs(pairs);
+        refused.url = u.into();
+        let status = http.get(&refused.url).header("Range", "bytes=0-99").send().await.unwrap().status();
+        println!("YouTube answers the altered URL with {status}");
+        assert!(status == 403 || status == 410, "the altered URL should be refused, got {status}");
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let refresher: Refresher = {
+            let (y, owner, calls) = (y.clone(), owner.clone(), calls.clone());
+            Arc::new(move || {
+                let (y, owner, calls, url) = (y.clone(), owner.clone(), calls.clone(), url.clone());
+                Box::pin(async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    y.invalidate(ID);
+                    let s = y.resolve_stream(&url, ID, &owner).await.map_err(std::io::Error::other)?;
+                    Ok((s.url.clone(), super::super::playback::stream_headers(&s)))
+                })
+            })
+        };
+        let t = Instant::now();
+        let end = play_to_end(super::super::playback::http_input(http, &refused, Some(part), Some(refresher))).await;
+        println!(
+            "played 1 MiB from disk + the rest by a fresh URL to {end:.1}s in {:?} ({} URL refresh)",
+            t.elapsed(),
+            calls.load(Ordering::SeqCst)
+        );
+        assert!(end > 200.0);
+        assert!(calls.load(Ordering::SeqCst) >= 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
