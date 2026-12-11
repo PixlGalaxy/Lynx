@@ -1,4 +1,5 @@
-//! MusicBrainz client (genre fallback): ISRC -> recording -> genres/tags, else a recording search.
+//! MusicBrainz client (genres): ISRC or a search -> recording -> its genres, else its album's,
+//! else its artist's.
 //! Strictly 1 request per second and a User-Agent with contact info (from the config).
 
 use std::{sync::Arc, time::Duration};
@@ -10,7 +11,15 @@ use super::{limiter::RateLimiter, ApiError};
 use crate::{sources::text::normalize, store::Store};
 
 const BASE: &str = "https://musicbrainz.org/ws/2";
-const CACHE_NS: &str = "musicbrainz";
+// v2: results cached before 1.2.0 missed the album and the ISRC tracks.
+const CACHE_NS: &str = "musicbrainz2";
+/// Album genres count a little less than the recording's own, the artist's less again.
+const GROUP_WEIGHT: f64 = 0.8;
+const ARTIST_WEIGHT: f64 = 0.6;
+/// "Busy" answers retried per request, waiting this long times the attempt (or `Retry-After`).
+const BUSY_RETRIES: u32 = 3;
+const BUSY_WAIT: Duration = Duration::from_secs(2);
+const MAX_BUSY_WAIT: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub struct MusicBrainz {
@@ -42,7 +51,8 @@ impl MusicBrainz {
         })
     }
 
-    /// Raw (tag, weight 0..1) for a recording, by ISRC when known, else by search.
+    /// Raw (tag, weight 0..1) for a recording: found by ISRC when known, else by search. Its own
+    /// genres first; without any, its album's (release group), then its artist's.
     pub async fn recording_tags(
         &self,
         isrc: Option<&str>,
@@ -57,21 +67,15 @@ impl MusicBrainz {
         if let Ok(Some(hit)) = self.inner.store.cache_get::<Vec<(String, f64)>>(CACHE_NS, &key).await {
             return Ok(hit);
         }
-        let mut tags = Vec::new();
         let mut recording_id = None;
         if let Some(isrc) = isrc {
+            // The ISRC resource takes no `genres` include (HTTP 400): only the recording ids here.
             let r: IsrcResp = self
-                .get(
-                    &format!("{BASE}/isrc/{}?inc=genres+tags&fmt=json", isrc.to_ascii_uppercase()),
-                    c,
-                )
+                .get(&format!("{BASE}/isrc/{}?fmt=json", isrc.to_ascii_uppercase()), c)
                 .await?;
-            for rec in &r.recordings {
-                tags.extend(rec.tags());
-            }
-            recording_id = r.recordings.first().map(|r| r.id.clone());
+            recording_id = r.recordings.into_iter().next().map(|r| r.id);
         }
-        if tags.is_empty() && recording_id.is_none() {
+        if recording_id.is_none() {
             let q = format!(
                 "recording:\"{}\" AND artist:\"{}\"",
                 lucene_escape(title),
@@ -89,22 +93,23 @@ impl MusicBrainz {
                 .find(|r| r.score.unwrap_or(0) >= 90)
                 .map(|r| r.id);
         }
-        if tags.is_empty() {
-            if let Some(id) = recording_id {
-                let rec: Recording = self
-                    .get(
-                        &format!("{BASE}/recording/{id}?inc=genres+tags+artist-credits&fmt=json"),
-                        c,
-                    )
-                    .await?;
-                tags = rec.tags();
-                if tags.is_empty() {
-                    if let Some(aid) = rec.artist_credit.first().map(|a| a.artist.id.clone()) {
-                        let a: Recording = self
-                            .get(&format!("{BASE}/artist/{aid}?inc=genres+tags&fmt=json"), c)
-                            .await?;
-                        tags = a.tags();
-                    }
+        let mut tags = Vec::new();
+        if let Some(id) = recording_id {
+            let rec: Recording = self
+                .get(&format!("{BASE}/recording/{id}?inc=genres+tags+artist-credits+releases&fmt=json"), c)
+                .await?;
+            tags = rec.tags();
+            if !has_genre(&tags) {
+                if let Some(release) = rec.releases.first() {
+                    let r: GroupsResp = self
+                        .get(&format!("{BASE}/release-group?release={}&inc=genres+tags&fmt=json", release.id), c)
+                        .await?;
+                    tags = scaled(r.release_groups.first().map(Recording::tags).unwrap_or_default(), GROUP_WEIGHT);
+                }
+            }
+            if !has_genre(&tags) {
+                if let Some(aid) = rec.artist_credit.first().map(|a| a.artist.id.clone()) {
+                    tags = scaled(self.artist_tags(&aid, c).await?, ARTIST_WEIGHT);
                 }
             }
         }
@@ -112,29 +117,71 @@ impl MusicBrainz {
         Ok(tags)
     }
 
-    async fn get<T: DeserializeOwned + Default>(&self, url: &str, c: &CancellationToken) -> Result<T, ApiError> {
-        self.inner.limiter.acquire(c).await.map_err(|_| ApiError::Cancelled)?;
-        let req = self
-            .inner
-            .http
-            .get(url)
-            .header(reqwest::header::USER_AGENT, &self.inner.user_agent)
-            .timeout(Duration::from_secs(15))
-            .send();
-        let res = tokio::select! {
-            r = req => r.map_err(ApiError::from)?,
-            _ = c.cancelled() => return Err(ApiError::Cancelled),
-        };
-        match res.status().as_u16() {
-            404 => return Ok(T::default()),
-            200..=299 => {}
-            s => return Err(ApiError::Http(format!("MusicBrainz HTTP {s}"))),
+    /// An artist's raw tags, cached (many tracks share an artist).
+    async fn artist_tags(&self, id: &str, c: &CancellationToken) -> Result<Vec<(String, f64)>, ApiError> {
+        let key = format!("artist|{id}");
+        if let Ok(Some(hit)) = self.inner.store.cache_get::<Vec<(String, f64)>>(CACHE_NS, &key).await {
+            return Ok(hit);
         }
-        tokio::select! {
-            r = res.json::<T>() => r.map_err(ApiError::from),
-            _ = c.cancelled() => Err(ApiError::Cancelled),
+        let a: Recording = self.get(&format!("{BASE}/artist/{id}?inc=genres+tags&fmt=json"), c).await?;
+        let tags = a.tags();
+        let _ = self.inner.store.cache_put(CACHE_NS, &key, &tags, self.inner.ttl).await;
+        Ok(tags)
+    }
+
+    /// One request, at most 1 per second. "Busy" (503: MusicBrainz sheds load) is retried a
+    /// few times before the track counts it as a failure.
+    async fn get<T: DeserializeOwned + Default>(&self, url: &str, c: &CancellationToken) -> Result<T, ApiError> {
+        let mut attempt = 0u32;
+        loop {
+            self.inner.limiter.acquire(c).await.map_err(|_| ApiError::Cancelled)?;
+            let req = self
+                .inner
+                .http
+                .get(url)
+                .header(reqwest::header::USER_AGENT, &self.inner.user_agent)
+                .timeout(Duration::from_secs(15))
+                .send();
+            let res = tokio::select! {
+                r = req => r.map_err(ApiError::from)?,
+                _ = c.cancelled() => return Err(ApiError::Cancelled),
+            };
+            match res.status().as_u16() {
+                404 => return Ok(T::default()),
+                200..=299 => {
+                    return tokio::select! {
+                        r = res.json::<T>() => r.map_err(ApiError::from),
+                        _ = c.cancelled() => Err(ApiError::Cancelled),
+                    };
+                }
+                503 if attempt < BUSY_RETRIES => {
+                    attempt += 1;
+                    let wait = retry_after(&res).unwrap_or(BUSY_WAIT * attempt).min(MAX_BUSY_WAIT);
+                    tokio::select! {
+                        _ = tokio::time::sleep(wait) => {}
+                        _ = c.cancelled() => return Err(ApiError::Cancelled),
+                    }
+                }
+                s => return Err(ApiError::Http(format!("MusicBrainz HTTP {s}"))),
+            }
         }
     }
+}
+
+/// Some tag names a known genre.
+fn has_genre(tags: &[(String, f64)]) -> bool {
+    tags
+        .iter()
+        .any(|(t, _)| matches!(super::taxonomy::normalize_tag(t), super::taxonomy::TagMatch::Genres(g) if !g.is_empty()))
+}
+
+fn scaled(tags: Vec<(String, f64)>, by: f64) -> Vec<(String, f64)> {
+    tags.into_iter().map(|(t, w)| (t, w * by)).collect()
+}
+
+fn retry_after(res: &reqwest::Response) -> Option<Duration> {
+    let secs = res.headers().get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim().parse().ok()?;
+    Some(Duration::from_secs(secs))
 }
 
 fn lucene_escape(s: &str) -> String {
@@ -169,6 +216,19 @@ struct Recording {
     tags: Vec<MbTag>,
     #[serde(default, rename = "artist-credit")]
     artist_credit: Vec<ArtistCredit>,
+    #[serde(default)]
+    releases: Vec<ReleaseRef>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ReleaseRef {
+    id: String,
+}
+
+#[derive(Deserialize, Default)]
+struct GroupsResp {
+    #[serde(default, rename = "release-groups")]
+    release_groups: Vec<Recording>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -224,5 +284,33 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.tags(), vec![("reggaeton".into(), 1.0), ("latin".into(), 0.5)]);
+    }
+
+    #[test]
+    fn album_genres_are_read_and_weighted_below_the_recording() {
+        let r: GroupsResp = serde_json::from_str(
+            r#"{"release-groups":[{"id":"g","genres":[{"name":"reggaeton","count":2},{"name":"hip hop","count":1}]}]}"#,
+        )
+        .unwrap();
+        let tags = scaled(r.release_groups[0].tags(), GROUP_WEIGHT);
+        assert_eq!(tags, vec![("reggaeton".into(), 0.8), ("hip hop".into(), 0.4)]);
+        assert!(has_genre(&tags));
+        assert!(!has_genre(&[("2010s".into(), 1.0), ("seen live".into(), 1.0)]));
+    }
+
+    /// Live: MEMORIAS (Mora, Jhayco) has no genres of its own, only on its album; found by ISRC
+    /// (whose resource refuses a `genres` include). `cargo test -- --ignored live_musicbrainz --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_musicbrainz_album_genres_by_isrc() {
+        let store = Store::open_in_memory().await.unwrap();
+        let mb = MusicBrainz::new(reqwest::Client::new(), Some("Lynx/1.2 (test)"), store, Duration::from_secs(60)).unwrap();
+        let c = CancellationToken::new();
+        let tags = mb.recording_tags(Some("QM4TX2252943"), "Mora", "MEMORIAS", &c).await.unwrap();
+        println!("{tags:?}");
+        assert!(tags.iter().any(|(t, _)| t == "reggaeton"));
+        let tags = mb.recording_tags(None, "Chase Atlantic", "Meddle About", &c).await.unwrap();
+        println!("{tags:?}");
+        assert!(has_genre(&tags));
     }
 }
