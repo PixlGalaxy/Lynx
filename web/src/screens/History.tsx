@@ -1,12 +1,13 @@
-import { History, Search, X } from 'lucide-react'
+import { History, ListStart, Plus, Search, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SongRow } from '../components/TasteCard'
-import { Button, Card, IconButton, Segmented, Spinner, inputCls } from '../components/ui'
+import { useToast } from '../components/Toasts'
+import { Button, Card, IconButton, Segmented, Spinner, Tip, inputCls } from '../components/ui'
 import { api } from '../lib/api'
 import { onTasteChanged, openAccount } from '../lib/events'
 import { useLynx } from '../lib/lynx'
-import type { GenreTrack, HistorySort } from '../lib/types'
+import type { AddPosition, GenreTrack, HistorySort } from '../lib/types'
 
 /** Songs fetched per request; the next page loads when the end of the list scrolls into view. */
 const PAGE = 50
@@ -22,8 +23,13 @@ type Page = { tracks: GenreTrack[]; total: number; cap: number }
  */
 export function HistoryScreen() {
   const { t } = useTranslation()
-  const { run } = useLynx()
+  const { run, channelId, permissions } = useLynx()
+  const toast = useToast()
   const [historyOn, setHistoryOn] = useState<boolean | null>(null)
+  const [adding, setAdding] = useState<string | null>(null)
+  // Like the add box: only in a voice channel; in DJ mode only DJs and managers add next.
+  const canAdd = !!channelId && permissions.canAdd
+  const canNext = permissions.canControl
   const [sort, setSort] = useState<HistorySort>('recent')
   const [input, setInput] = useState('')
   const [search, setSearch] = useState('')
@@ -94,6 +100,14 @@ export function HistoryScreen() {
     io.observe(el)
     return () => io.disconnect()
   }, [hasMore, more])
+
+  const add = async (track: GenreTrack, position: AddPosition) => {
+    if (!channelId || (position === 'next' && !canNext)) return
+    setAdding(`${position}:${track.key}`)
+    const res = await run(() => api.add(channelId, track.url, position))
+    setAdding(null)
+    if (res) toast.push('success', t(position === 'next' ? 'queue.addedNext' : 'queue.added', { count: res.added }))
+  }
 
   const remove = async (track: GenreTrack) => {
     const index = data?.tracks.findIndex((x) => x.key === track.key) ?? 0
@@ -190,6 +204,36 @@ export function HistoryScreen() {
                   onRemove={() => void remove(tr)}
                   hint={t('history.removeHint')}
                   question={t('history.removeQuestion')}
+                  actions={
+                    canAdd && (
+                      <>
+                        <Tip side="left" text={canNext ? t('queue.addNext') : t('queue.addNextDjOnly')}>
+                          <IconButton
+                            label={t('queue.addThisNext', { title: tr.title })}
+                            title={undefined}
+                            tone="next"
+                            className="size-7"
+                            disabled={adding !== null || !canNext}
+                            onClick={() => void add(tr, 'next')}
+                          >
+                            {adding === `next:${tr.key}` ? <Spinner size={13} /> : <ListStart size={14} />}
+                          </IconButton>
+                        </Tip>
+                        <Tip side="left" text={t('queue.addEnd')}>
+                          <IconButton
+                            label={t('queue.addThis', { title: tr.title })}
+                            title={undefined}
+                            tone="end"
+                            className="size-7"
+                            disabled={adding !== null}
+                            onClick={() => void add(tr, 'end')}
+                          >
+                            {adding === `end:${tr.key}` ? <Spinner size={13} /> : <Plus size={14} />}
+                          </IconButton>
+                        </Tip>
+                      </>
+                    )
+                  }
                 />
               ))}
             </ul>

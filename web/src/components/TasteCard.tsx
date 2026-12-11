@@ -1,5 +1,5 @@
 import { ChevronRight, History, Trash2, TrendingUp, X } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../lib/api'
 import { onTasteChanged, openAccount } from '../lib/events'
@@ -74,9 +74,12 @@ export function SongRow({
   onRemove,
   hint,
   question,
+  actions,
 }: {
   track: GenreTrack
   onRemove: () => void
+  /** Buttons before the remove button (e.g. add to the queue). */
+  actions?: ReactNode
   /** Tooltip of the remove button (default: the taste drill-down's, which also dislikes). */
   hint?: string
   question?: string
@@ -95,6 +98,7 @@ export function SongRow({
           <div className="font-mono text-[11px] text-muted tabular-nums">{t('privacy.plays', { count: track.plays })}</div>
           <div className="text-[11px] text-muted">{fmtAgo(track.lastPlayed, i18n.language)}</div>
         </div>
+        {actions}
         <IconButton
           label={t('taste.removeLabel', { title: track.title })}
           title={hint ?? t('taste.removeHint')}
