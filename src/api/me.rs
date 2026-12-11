@@ -16,7 +16,9 @@ use super::{
 };
 use crate::{
     ai::taxonomy,
-    store::{ForgetOutcome, GenreHistoryTrack, GenreWeight, HistorySort, UserPrefs, UserPrefsPatch, HISTORY_CAP},
+    store::{
+        Background, ForgetOutcome, GenreHistoryTrack, GenreWeight, HistorySort, UserPrefs, UserPrefsPatch, HISTORY_CAP,
+    },
 };
 
 const TOP_GENRES: u32 = 10;
@@ -70,6 +72,20 @@ pub const ACCENTS: [&str; 24] = [
     "maroon",
 ];
 
+/// Panel background styles (web/src/lib/background.ts keeps the same lists; `none` is the plain
+/// default, the same as no background saved).
+pub const BACKGROUND_STYLES: [&str; 8] = ["none", "stripes", "aurora", "waves", "grid", "stars", "flow", "lynx"];
+pub const BACKGROUND_INTENSITIES: [&str; 3] = ["subtle", "normal", "bold"];
+pub const BACKGROUND_MOTIONS: [&str; 2] = ["animated", "still"];
+pub const BACKGROUND_CARDS: [&str; 2] = ["solid", "glass"];
+
+fn valid_background(b: &Background) -> bool {
+    BACKGROUND_STYLES.contains(&b.style.as_str())
+        && BACKGROUND_INTENSITIES.contains(&b.intensity.as_str())
+        && BACKGROUND_MOTIONS.contains(&b.motion.as_str())
+        && BACKGROUND_CARDS.contains(&b.cards.as_str())
+}
+
 fn valid_locale(l: &str) -> bool {
     (2..=10).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
@@ -92,6 +108,11 @@ pub async fn put_prefs(
     if let Some(Some(a)) = &patch.accent {
         if !ACCENTS.contains(&a.as_str()) {
             return Err(ApiError::invalid("unknown accent"));
+        }
+    }
+    if let Some(Some(b)) = &patch.background {
+        if !valid_background(b) {
+            return Err(ApiError::invalid("unknown background"));
         }
     }
     let prefs = st
@@ -322,4 +343,33 @@ pub async fn delete_data(State(st): State<ApiState>, Auth(s): Auth) -> ApiResult
     }
     st.sockets.close(s.user_id, None);
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bg(style: &str, intensity: &str, motion: &str, cards: &str) -> Background {
+        Background {
+            style: style.into(),
+            intensity: intensity.into(),
+            motion: motion.into(),
+            cards: cards.into(),
+        }
+    }
+
+    #[test]
+    fn background_values_are_checked() {
+        for style in BACKGROUND_STYLES {
+            assert!(valid_background(&bg(style, "normal", "animated", "solid")));
+        }
+        assert!(valid_background(&bg("aurora", "subtle", "still", "glass")));
+        assert!(valid_background(&bg("grid", "bold", "animated", "solid")));
+        assert!(!valid_background(&bg("lava", "normal", "animated", "solid")));
+        assert!(!valid_background(&bg("Stripes", "normal", "animated", "solid")));
+        assert!(!valid_background(&bg("stripes", "loud", "animated", "solid")));
+        assert!(!valid_background(&bg("stripes", "normal", "fast", "solid")));
+        assert!(!valid_background(&bg("stripes", "normal", "animated", "clear")));
+        assert!(!valid_background(&bg("", "", "", "")));
+    }
 }

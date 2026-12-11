@@ -807,7 +807,7 @@ async fn history_disabled_blocks_feedback() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         v,
-        json!({ "locale": null, "historyEnabled": false, "theme": null, "accent": null })
+        json!({ "locale": null, "historyEnabled": false, "theme": null, "accent": null, "background": null })
     );
     let (s, v) = h.call("POST", "/api/tracks/feedback", Some(&ana), body()).await;
     assert_eq!((s, code(&v)), (StatusCode::FORBIDDEN, "history_disabled"));
@@ -818,7 +818,7 @@ async fn history_disabled_blocks_feedback() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         v,
-        json!({ "locale": "es", "historyEnabled": false, "theme": null, "accent": null })
+        json!({ "locale": "es", "historyEnabled": false, "theme": null, "accent": null, "background": null })
     );
     let (s, _) = h
         .call(
@@ -1272,6 +1272,32 @@ async fn appearance_prefs_are_validated() {
     assert_eq!((&v["theme"], &v["accent"]), (&json!("system"), &Value::Null));
     let (_, v) = h.call("GET", "/api/me/prefs", Some(&ana), None).await;
     assert_eq!(v["theme"], "system");
+    assert_eq!(v["background"], Value::Null);
+
+    // Background: a full object of known values, or null.
+    let bg = json!({ "style": "aurora", "intensity": "subtle", "motion": "still", "cards": "glass" });
+    let (s, v) = h
+        .call("PUT", "/api/me/prefs", Some(&ana), Some(json!({ "background": bg })))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["background"], bg);
+    for body in [
+        json!({ "background": { "style": "lava", "intensity": "normal", "motion": "animated", "cards": "solid" } }),
+        json!({ "background": { "style": "stripes", "intensity": "loud", "motion": "animated", "cards": "solid" } }),
+        json!({ "background": { "style": "stripes", "intensity": "normal", "motion": "fast", "cards": "solid" } }),
+        json!({ "background": { "style": "stripes", "intensity": "normal", "motion": "animated", "cards": "clear" } }),
+        json!({ "background": { "style": "stripes" } }),
+        json!({ "background": "stripes" }),
+    ] {
+        let (s, v) = h.call("PUT", "/api/me/prefs", Some(&ana), Some(body)).await;
+        assert_eq!((s, code(&v)), (StatusCode::BAD_REQUEST, "invalid"));
+    }
+    let (_, v) = h.call("GET", "/api/me/prefs", Some(&ana), None).await;
+    assert_eq!(v["background"], bg);
+    let (_, v) = h
+        .call("PUT", "/api/me/prefs", Some(&ana), Some(json!({ "background": null })))
+        .await;
+    assert_eq!((&v["background"], &v["accent"]), (&Value::Null, &Value::Null));
 }
 
 /// Seed history for ANA (two rock songs, one jazz, one `url:` key) and BOSS (one rock song).

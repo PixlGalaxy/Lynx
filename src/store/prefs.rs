@@ -1,4 +1,5 @@
-//! Per-user preferences: panel locale, history opt-out and panel appearance (theme, accent).
+//! Per-user preferences: panel locale, history opt-out and panel appearance (theme, accent,
+//! background).
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,23 @@ pub struct UserPrefs {
     pub theme: Option<String>,
     /// Accent palette id; None = panel default.
     pub accent: Option<String>,
+    /// Animated panel background; None = the plain default.
+    pub background: Option<Background>,
+}
+
+/// Panel background choice (Account > Appearance > Background), kept as a JSON object in one
+/// column. The API checks every value against its lists (src/api/me.rs) before it is saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Background {
+    /// `none`, `stripes`, `aurora`...
+    pub style: String,
+    /// `subtle`, `normal` or `bold`.
+    pub intensity: String,
+    /// `animated` or `still`.
+    pub motion: String,
+    /// `solid` or `glass`.
+    pub cards: String,
 }
 
 impl Default for UserPrefs {
@@ -23,11 +41,13 @@ impl Default for UserPrefs {
             history_enabled: true,
             theme: None,
             accent: None,
+            background: None,
         }
     }
 }
 
-/// Body of `PUT /api/me/prefs`. `null` clears a field (locale, theme, accent); an absent field keeps it.
+/// Body of `PUT /api/me/prefs`. `null` clears a field (locale, theme, accent, background); an absent
+/// field keeps it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserPrefsPatch {
@@ -39,16 +59,20 @@ pub struct UserPrefsPatch {
     pub theme: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     pub accent: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub background: Option<Option<Background>>,
 }
 
-type PrefsRow = (Option<String>, bool, Option<String>, Option<String>);
+type PrefsRow = (Option<String>, bool, Option<String>, Option<String>, Option<String>);
 
-fn from_row((locale, history_enabled, theme, accent): PrefsRow) -> UserPrefs {
+fn from_row((locale, history_enabled, theme, accent, background): PrefsRow) -> UserPrefs {
     UserPrefs {
         locale,
         history_enabled,
         theme,
         accent,
+        // A value that no longer parses reads as the default rather than failing the whole prefs.
+        background: background.and_then(|b| serde_json::from_str(&b).ok()),
     }
 }
 
@@ -62,11 +86,12 @@ fn split(field: &Option<Option<String>>) -> (bool, Option<String>) {
 
 impl Store {
     pub async fn user_prefs(&self, user_id: u64) -> Result<UserPrefs> {
-        let row: Option<PrefsRow> =
-            sqlx::query_as("SELECT locale, history_enabled, theme, accent FROM user_prefs WHERE user_id = ?")
-                .bind(sf(user_id))
-                .fetch_optional(self.pool())
-                .await?;
+        let row: Option<PrefsRow> = sqlx::query_as(
+            "SELECT locale, history_enabled, theme, accent, background FROM user_prefs WHERE user_id = ?",
+        )
+        .bind(sf(user_id))
+        .fetch_optional(self.pool())
+        .await?;
         Ok(row.map(from_row).unwrap_or_default())
     }
 
@@ -84,17 +109,23 @@ impl Store {
         let (set_locale, locale) = split(&patch.locale);
         let (set_theme, theme) = split(&patch.theme);
         let (set_accent, accent) = split(&patch.accent);
+        let (set_background, background) = match &patch.background {
+            Some(b) => (true, b.as_ref().map(serde_json::to_string).transpose()?),
+            None => (false, None),
+        };
         let row: PrefsRow = sqlx::query_as(
-            "INSERT INTO user_prefs (user_id, locale, history_enabled, theme, accent, updated_at) \
+            "INSERT INTO user_prefs (user_id, locale, history_enabled, theme, accent, background, updated_at) \
              VALUES (?1, CASE WHEN ?2 THEN ?3 ELSE NULL END, COALESCE(?4, 1), \
-                     CASE WHEN ?6 THEN ?7 ELSE NULL END, CASE WHEN ?8 THEN ?9 ELSE NULL END, ?5) \
+                     CASE WHEN ?6 THEN ?7 ELSE NULL END, CASE WHEN ?8 THEN ?9 ELSE NULL END, \
+                     CASE WHEN ?10 THEN ?11 ELSE NULL END, ?5) \
              ON CONFLICT(user_id) DO UPDATE SET \
                locale = CASE WHEN ?2 THEN ?3 ELSE locale END, \
                history_enabled = COALESCE(?4, history_enabled), \
                theme = CASE WHEN ?6 THEN ?7 ELSE theme END, \
                accent = CASE WHEN ?8 THEN ?9 ELSE accent END, \
+               background = CASE WHEN ?10 THEN ?11 ELSE background END, \
                updated_at = ?5 \
-             RETURNING locale, history_enabled, theme, accent",
+             RETURNING locale, history_enabled, theme, accent, background",
         )
         .bind(sf(user_id))
         .bind(set_locale)
@@ -105,6 +136,8 @@ impl Store {
         .bind(theme)
         .bind(set_accent)
         .bind(accent)
+        .bind(set_background)
+        .bind(background)
         .fetch_one(self.pool())
         .await?;
         Ok(from_row(row))
@@ -200,5 +233,48 @@ mod tests {
         let p = store.update_user_prefs(1, &patch).await.unwrap();
         assert_eq!((p.theme.as_deref(), p.accent.as_deref()), (Some("light"), None));
         assert_eq!(store.user_prefs(1).await.unwrap(), p);
+    }
+
+    #[tokio::test]
+    async fn background_round_trip() {
+        let store = Store::open_in_memory().await.unwrap();
+        let patch: UserPrefsPatch = serde_json::from_str(
+            r#"{"background":{"style":"stripes","intensity":"bold","motion":"still","cards":"glass"}}"#,
+        )
+        .unwrap();
+        let bg = Background {
+            style: "stripes".into(),
+            intensity: "bold".into(),
+            motion: "still".into(),
+            cards: "glass".into(),
+        };
+        assert_eq!(patch.background, Some(Some(bg.clone())));
+        let p = store.update_user_prefs(7, &patch).await.unwrap();
+        assert_eq!(p.background.as_ref(), Some(&bg));
+        assert_eq!(store.user_prefs(7).await.unwrap().background, Some(bg.clone()));
+        let json = serde_json::to_value(&p).unwrap();
+        assert_eq!(json["background"]["style"], "stripes");
+
+        // Kept by other updates, cleared with null.
+        let patch: UserPrefsPatch = serde_json::from_str(r#"{"accent":"mint"}"#).unwrap();
+        assert_eq!(store.update_user_prefs(7, &patch).await.unwrap().background, Some(bg));
+        let patch: UserPrefsPatch = serde_json::from_str(r#"{"background":null}"#).unwrap();
+        assert_eq!(patch.background, Some(None));
+        let p = store.update_user_prefs(7, &patch).await.unwrap();
+        assert_eq!((p.background, p.accent.as_deref()), (None, Some("mint")));
+
+        // Missing or extra fields are refused by the body parser.
+        assert!(serde_json::from_str::<UserPrefsPatch>(r#"{"background":{"style":"stripes"}}"#).is_err());
+        assert!(serde_json::from_str::<UserPrefsPatch>(
+            r#"{"background":{"style":"stripes","intensity":"bold","motion":"still","cards":"glass","x":1}}"#
+        )
+        .is_err());
+
+        // A stored value that no longer parses reads as the default.
+        sqlx::query("UPDATE user_prefs SET background = 'nope' WHERE user_id = 7")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        assert_eq!(store.user_prefs(7).await.unwrap().background, None);
     }
 }

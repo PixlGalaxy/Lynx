@@ -655,6 +655,41 @@
       "olive": "Oliva",
       "maroon": "Granate"
     },
+    "background": {
+      "title": "Fondo",
+      "back": "Volver a tu cuenta",
+      "close": "Cerrar opciones de fondo",
+      "style": "Estilo",
+      "styles": {
+        "none": "Liso",
+        "stripes": "Rayas",
+        "aurora": "Aurora",
+        "waves": "Olas",
+        "grid": "Cuadrícula",
+        "stars": "Estrellas",
+        "flow": "Flujo",
+        "lynx": "Lynx"
+      },
+      "intensity": "Intensidad",
+      "intensities": {
+        "subtle": "Suave",
+        "normal": "Normal",
+        "bold": "Intensa"
+      },
+      "motion": "Movimiento",
+      "motions": {
+        "animated": "Animado",
+        "still": "Quieto"
+      },
+      "cards": "Tarjetas",
+      "cardsOptions": {
+        "solid": "Sólidas",
+        "glass": "Cristal"
+      },
+      "cardsHint": "Con tarjetas de cristal el fondo se ve a través de ellas. Usa tu color de acento y sigue el tema claro u oscuro.",
+      "plainHint": "Elige un estilo para ajustar su intensidad, movimiento y tarjetas.",
+      "reducedMotion": "Tu dispositivo pide reducir el movimiento, así que se queda quieto."
+    },
     "language": "Idioma",
     "privacy": "Privacidad",
     "stored": {
@@ -700,7 +735,7 @@
         "Todo lo que Lynx guardó sobre lo que escuchas.",
         "Tus playlists guardadas."
       ],
-      "kept": "Se conservan tus ajustes del panel (idioma, tema, acento y el interruptor del historial)."
+      "kept": "Se conservan tus ajustes del panel (idioma, tema, acento, fondo y el interruptor del historial)."
     }
   },
   "jam": {
@@ -884,7 +919,7 @@
         "example": "Desactivas el historial. Tus próximas canciones no se registran y Me gusta queda desactivado, pero tus playlists guardadas y tus gustos siguen hasta que los borres."
       },
       "danger": {
-        "body": "Borra al momento y para siempre todo lo que Lynx guardó sobre lo que escuchas: historial, votos de Me gusta y No me gusta, gustos y playlists guardadas. Se mantienen los ajustes del panel (idioma, tema, color y el interruptor del historial).",
+        "body": "Borra al momento y para siempre todo lo que Lynx guardó sobre lo que escuchas: historial, votos de Me gusta y No me gusta, gustos y playlists guardadas. Se mantienen los ajustes del panel (idioma, tema, color, fondo y el interruptor del historial).",
         "example": "Borras tus datos. La pestaña Radio todavía no muestra gustos y tu pestaña Playlists queda vacía hasta que agregues una playlist nueva."
       }
     }

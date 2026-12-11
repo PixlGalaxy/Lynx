@@ -655,6 +655,41 @@
       "olive": "Olive",
       "maroon": "Maroon"
     },
+    "background": {
+      "title": "Background",
+      "back": "Back to your account",
+      "close": "Close background options",
+      "style": "Style",
+      "styles": {
+        "none": "Plain",
+        "stripes": "Stripes",
+        "aurora": "Aurora",
+        "waves": "Waves",
+        "grid": "Grid",
+        "stars": "Stars",
+        "flow": "Flow",
+        "lynx": "Lynx"
+      },
+      "intensity": "Intensity",
+      "intensities": {
+        "subtle": "Subtle",
+        "normal": "Normal",
+        "bold": "Bold"
+      },
+      "motion": "Motion",
+      "motions": {
+        "animated": "Animated",
+        "still": "Still"
+      },
+      "cards": "Cards",
+      "cardsOptions": {
+        "solid": "Solid",
+        "glass": "Glass"
+      },
+      "cardsHint": "Glass cards let the background show through them. It uses your accent color and follows the light or dark theme.",
+      "plainHint": "Pick a style to adjust its intensity, motion and cards.",
+      "reducedMotion": "Your device asks for reduced motion, so it stays still."
+    },
     "language": "Language",
     "privacy": "Privacy",
     "stored": {
@@ -700,7 +735,7 @@
         "Anything Lynx stored about your listening.",
         "Your saved playlists."
       ],
-      "kept": "Your panel settings (language, theme, accent and the history switch) are kept."
+      "kept": "Your panel settings (language, theme, accent, background and the history switch) are kept."
     }
   },
   "jam": {
@@ -884,7 +919,7 @@
         "example": "You turn history off. Your next songs are not recorded and Like is disabled, but your saved playlists and taste stay until you delete them."
       },
       "danger": {
-        "body": "Deletes, right away and for good, everything Lynx stored about your listening: history, Like and Dislike votes, taste and saved playlists. Your panel settings (language, theme, accent and the history switch) are kept.",
+        "body": "Deletes, right away and for good, everything Lynx stored about your listening: history, Like and Dislike votes, taste and saved playlists. Your panel settings (language, theme, accent, background and the history switch) are kept.",
         "example": "You delete your data. The Radio tab shows no taste yet, and your Playlists tab is empty until you add a new playlist."
       }
     }

@@ -45,6 +45,7 @@ import type {
   TrackSource,
 } from '../src/lib/types'
 import { ACCENTS } from '../src/lib/appearance'
+import { parseBackground, type Background } from '../src/lib/background'
 
 type Flags = {
   ai: boolean
@@ -230,6 +231,7 @@ const s = {
     historyEnabled: true,
     theme: null as 'light' | 'dark' | 'system' | null,
     accent: null as string | null,
+    background: null as Background | null,
   },
   aiTimer: null as ReturnType<typeof setTimeout> | null,
   /** Voice channel the mock user is in (the panel follows it). */
@@ -1092,6 +1094,9 @@ async function handle(req: IncomingMessage, url: URL, f: Flags, session: string 
         throw new HttpError(400, 'invalid')
       }
       if (body.accent != null && !ACCENTS.some((a) => a.id === body.accent)) throw new HttpError(400, 'invalid')
+      if (body.background != null && (typeof body.background !== 'object' || !parseBackground(body.background))) {
+        throw new HttpError(400, 'invalid')
+      }
       s.prefs = { ...s.prefs, ...(body as Partial<typeof s.prefs>) }
       return s.prefs
     case 'GET /me/taste':

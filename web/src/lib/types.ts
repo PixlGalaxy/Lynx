@@ -1,4 +1,5 @@
 // Mirrors plan/api.md (the shared contract with the Rust backend). Snowflakes are strings.
+import type { Background } from './background'
 
 export type PublicLinks = { landing?: string; terms?: string; privacy?: string; support?: string }
 /** Operator notice (scheduled downtime...), as the server lets anyone see it. Times are epoch ms. */
@@ -232,6 +233,8 @@ export type UserPrefs = {
   theme: 'light' | 'dark' | 'system' | null
   /** Accent palette id (see lib/appearance.ts); null = default (sky). */
   accent: string | null
+  /** Panel background (see lib/background.ts); null = the plain default. */
+  background: Background | null
 }
 export type Taste = {
   topGenres: Array<{ genre: string; weight: number }>

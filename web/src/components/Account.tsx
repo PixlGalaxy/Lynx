@@ -12,7 +12,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../lib/api'
 import {
@@ -27,12 +27,14 @@ import {
   type AccentId,
   type ThemeMode,
 } from '../lib/appearance'
+import type { Background } from '../lib/background'
 import { openExternal } from '../lib/discord'
 import { notifyTasteChanged } from '../lib/events'
 import { cx, mediaUrl } from '../lib/format'
 import i18n, { LANGUAGES, matchLanguage, setDocumentLanguage } from '../lib/i18n'
 import { useLynx } from '../lib/lynx'
 import type { User, UserPrefs } from '../lib/types'
+import { BackgroundOptions, BackgroundRow, useMedia } from './BackgroundPicker'
 import { InfoPopover } from './InfoPopover'
 import { ConfirmButton, IconButton, inputCls, Spinner, Toggle } from './ui'
 
@@ -75,7 +77,7 @@ export function UserAvatar({ user, className = 'size-8' }: { user: User; classNa
 }
 
 /** Save an appearance choice to the user's prefs (applied locally first, so it is instant). */
-export async function saveAppearance(patch: { theme?: ThemeMode; accent?: AccentId }) {
+export async function saveAppearance(patch: { theme?: ThemeMode; accent?: AccentId; background?: Background | null }) {
   try {
     await api.updatePrefs(patch)
   } catch (error) {
@@ -98,7 +100,17 @@ function Section({ title, icon, help, children }: { title: string; icon: ReactNo
   )
 }
 
-function Appearance() {
+function Appearance({
+  bgOpen,
+  docked,
+  onToggleBg,
+  bgRow,
+}: {
+  bgOpen: boolean
+  docked: boolean
+  onToggleBg: () => void
+  bgRow: RefObject<HTMLButtonElement | null>
+}) {
   const { t } = useTranslation()
   const { theme, accent } = useAppearance()
   return (
@@ -178,9 +190,12 @@ function Appearance() {
           })}
         </div>
       </div>
+      <BackgroundRow ref={bgRow} open={bgOpen} docked={docked} onToggle={onToggleBg} />
     </Section>
   )
 }
+
+const saveBackground = (background: Background | null) => void saveAppearance({ background })
 
 function LanguagePicker() {
   const { t } = useTranslation()
@@ -312,25 +327,54 @@ function DangerZone({ onDeleted }: { onDeleted: () => void }) {
   )
 }
 
+/** Wide enough for the background options to sit left of the drawer (420 + 340 px and gaps). */
+const DOCKED_QUERY = '(min-width: 50rem)'
+
 /**
  * Account view: who you are, appearance, language, privacy and the data wipe. A bottom sheet on
  * narrow widths, a panel under the account button on wide ones. Escape or the backdrop closes it.
+ * The background options open in their own panel left of it when there is room, otherwise as a
+ * second view inside it; Escape closes them first, the backdrop closes everything.
  */
 export function AccountPanel({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation()
   const { user, guildName, aiEnabled } = useLynx()
   const [prefs, setPrefs] = useState<UserPrefs | null>(null)
   const panel = useRef<HTMLDivElement>(null)
+  const bgPanel = useRef<HTMLDivElement>(null)
+  const bgRow = useRef<HTMLButtonElement>(null)
+  const docked = useMedia(DOCKED_QUERY)
+  const [bgOpen, setBgOpen] = useState(false)
+  const closeBg = useCallback(() => {
+    setBgOpen(false)
+    // Back to the row that opened it (it is mounted again when the options replaced the drawer).
+    requestAnimationFrame(() => bgRow.current?.focus())
+  }, [])
 
   useEffect(() => {
-    api.prefs().then(setPrefs, () => setPrefs({ locale: null, historyEnabled: true, theme: null, accent: null }))
+    api
+      .prefs()
+      .then(setPrefs, () => setPrefs({ locale: null, historyEnabled: true, theme: null, accent: null, background: null }))
   }, [])
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
     panel.current?.focus()
+  }, [])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (bgOpen) closeBg()
+      else onClose()
+    }
+    window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, bgOpen, closeBg])
+  useEffect(() => {
+    if (!bgOpen) return
+    if (docked) bgPanel.current?.focus()
+    else panel.current?.focus()
+  }, [bgOpen, docked])
+
+  const options = <BackgroundOptions docked={docked} onClose={closeBg} save={saveBackground} />
 
   return (
     <div className="fixed inset-0 z-40">
@@ -343,36 +387,53 @@ export function AccountPanel({ onClose }: { onClose: () => void }) {
         aria-label={t('account.title')}
         className="absolute inset-x-0 bottom-0 flex max-h-[calc(92vh-var(--sait))] animate-[pop-in_.18s_ease-out] flex-col overflow-hidden rounded-t-2xl pb-[var(--saib)] border border-line bg-surface shadow-2xl outline-none sm:inset-x-auto sm:top-[calc(3.5rem+var(--sait))] sm:right-[calc(1rem+var(--sair))] sm:bottom-auto sm:max-h-[calc(100vh-4.5rem)] sm:w-[420px] sm:rounded-2xl"
       >
-        <div className="flex items-center gap-3 px-4 py-4">
-          <UserAvatar user={user} className="size-12 text-lg" />
-          <div className="min-w-0 flex-1">
-            <div className="truncate font-semibold">{displayName(user)}</div>
-            <div className="truncate text-xs text-muted">@{user.username}</div>
-            {guildName && <div className="truncate text-xs text-muted">{t('account.server', { name: guildName })}</div>}
-          </div>
-          <IconButton label={t('account.close')} onClick={onClose}>
-            <X size={18} />
-          </IconButton>
-        </div>
-        <div className="overflow-y-auto overscroll-contain">
-          <Appearance />
-          <LanguagePicker />
-          {aiEnabled &&
-            (prefs ? (
-              <Privacy prefs={prefs} setPrefs={setPrefs} />
-            ) : (
-              <div className="flex justify-center border-t border-line py-6 text-muted">
-                <Spinner />
+        {bgOpen && !docked ? (
+          options
+        ) : (
+          <>
+            <div className="flex items-center gap-3 px-4 py-4">
+              <UserAvatar user={user} className="size-12 text-lg" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-semibold">{displayName(user)}</div>
+                <div className="truncate text-xs text-muted">@{user.username}</div>
+                {guildName && <div className="truncate text-xs text-muted">{t('account.server', { name: guildName })}</div>}
               </div>
-            ))}
-          {aiEnabled && <p className="border-t border-line px-4 py-3 text-xs text-muted">{t('privacy.tasteMoved')}</p>}
-          {!aiEnabled && (
-            <p className="border-t border-line px-4 py-4 text-xs text-muted">{t('privacy.noHistoryNote')}</p>
-          )}
-          <Links />
-          <DangerZone onDeleted={notifyTasteChanged} />
-        </div>
+              <IconButton label={t('account.close')} onClick={onClose}>
+                <X size={18} />
+              </IconButton>
+            </div>
+            <div className="overflow-y-auto overscroll-contain">
+              <Appearance bgOpen={bgOpen} docked={docked} onToggleBg={() => (bgOpen ? closeBg() : setBgOpen(true))} bgRow={bgRow} />
+              <LanguagePicker />
+              {aiEnabled &&
+                (prefs ? (
+                  <Privacy prefs={prefs} setPrefs={setPrefs} />
+                ) : (
+                  <div className="flex justify-center border-t border-line py-6 text-muted">
+                    <Spinner />
+                  </div>
+                ))}
+              {aiEnabled && <p className="border-t border-line px-4 py-3 text-xs text-muted">{t('privacy.tasteMoved')}</p>}
+              {!aiEnabled && (
+                <p className="border-t border-line px-4 py-4 text-xs text-muted">{t('privacy.noHistoryNote')}</p>
+              )}
+              <Links />
+              <DangerZone onDeleted={notifyTasteChanged} />
+            </div>
+          </>
+        )}
       </div>
+      {bgOpen && docked && (
+        <div
+          ref={bgPanel}
+          tabIndex={-1}
+          role="dialog"
+          aria-label={t('account.background.title')}
+          className="absolute top-[calc(3.5rem+var(--sait))] right-[calc(1rem+var(--sair)+420px+0.75rem)] flex max-h-[calc(100vh-4.5rem)] w-[340px] animate-[pop-in_.18s_ease-out] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl outline-none"
+        >
+          {options}
+        </div>
+      )}
     </div>
   )
 }

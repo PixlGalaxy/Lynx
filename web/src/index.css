@@ -527,3 +527,576 @@ html {
     display: none;
   }
 }
+
+/*
+ * Panel background (Account > Appearance > Background; lib/background.ts, public/theme.js). Off by
+ * default: with no `data-bg` on <html> none of this applies and the panel is the plain --bg. A
+ * style is two pseudo-elements of <html>, fixed behind everything (z-index -1, no pointer
+ * events); the picker's preview tiles (`.lynx-bg[data-bg]`) draw the same layers at a smaller
+ * scale (--bgu) and a quicker pace (--bgt). Colors are plain accent shades picked per theme; how
+ * strong a layer looks is only its opacity: the style's own (--bg-a) x the theme's (--bg-k) x the
+ * chosen intensity (--bg-o). Only transform and opacity animate, in long linear or eased loops.
+ */
+:root {
+  --bg-o: 0.75;
+  --bg-k: 0.85;
+  --bg-a: 0.2;
+  --bgu: 1;
+  --bgt: 1;
+  --bg-c1: var(--accent-400);
+  --bg-c2: var(--accent-600);
+  --bg-c3: var(--accent-200);
+  --bg-line: var(--accent-500);
+  --bg-star: var(--accent-500);
+  --bg-glass: 58%;
+}
+.dark {
+  --bg-k: 1;
+  --bg-c1: var(--accent-500);
+  --bg-c2: var(--accent-700);
+  --bg-c3: var(--accent-400);
+  --bg-line: var(--accent-400);
+  --bg-star: var(--accent-200);
+  --bg-glass: 48%;
+}
+:root[data-bg-intensity='subtle'] {
+  --bg-o: 0.5;
+}
+:root[data-bg-intensity='bold'] {
+  --bg-o: 1;
+}
+
+:root[data-bg]::before,
+:root[data-bg]::after,
+.lynx-bg::before,
+.lynx-bg::after {
+  content: '';
+  pointer-events: none;
+  opacity: calc(var(--bg-a) * var(--bg-k) * var(--bg-o));
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+:root[data-bg]::before,
+:root[data-bg]::after {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+}
+.lynx-bg {
+  --bgu: 0.35;
+  --bgt: 0.6;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background-color: var(--bg);
+}
+.lynx-bg::before,
+.lynx-bg::after {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+}
+
+/* Stripes: diagonal bands drifting sideways (one period, √2 × 40px, every 40 s). */
+:is(:root[data-bg='stripes'], .lynx-bg[data-bg='stripes'])::before {
+  --bg-a: 0.1;
+  inset: calc(-120px * var(--bgu));
+  background: repeating-linear-gradient(
+    45deg,
+    var(--bg-line) 0 calc(14px * var(--bgu)),
+    transparent calc(14px * var(--bgu)) calc(40px * var(--bgu))
+  );
+  animation-name: lynx-bg-stripes;
+  animation-duration: calc(40s * var(--bgt));
+}
+:is(:root[data-bg='stripes'], .lynx-bg[data-bg='stripes'])::after {
+  --bg-a: 0.22;
+  background: radial-gradient(ellipse at 15% 0%, var(--bg-c1), transparent 65%);
+}
+@keyframes lynx-bg-stripes {
+  to {
+    transform: translate3d(calc(56.5685px * var(--bgu)), 0, 0);
+  }
+}
+
+/* Aurora: large soft blobs drifting back and forth (no blur filter: the gradients are soft). */
+:is(:root[data-bg='aurora'], .lynx-bg[data-bg='aurora'])::before {
+  --bg-a: 0.38;
+  inset: -25%;
+  background:
+    radial-gradient(closest-side at 30% 35%, var(--bg-c1), transparent),
+    radial-gradient(closest-side at 70% 62%, var(--bg-c2), transparent),
+    radial-gradient(closest-side at 45% 85%, var(--bg-c3), transparent);
+  animation-name: lynx-bg-drift-a;
+  animation-duration: calc(60s * var(--bgt));
+  animation-timing-function: ease-in-out;
+  animation-direction: alternate;
+}
+:is(:root[data-bg='aurora'], .lynx-bg[data-bg='aurora'])::after {
+  --bg-a: 0.3;
+  inset: -25%;
+  background:
+    radial-gradient(closest-side at 75% 25%, var(--bg-c3), transparent),
+    radial-gradient(closest-side at 20% 72%, var(--bg-c1), transparent);
+  animation-name: lynx-bg-drift-b;
+  animation-duration: calc(85s * var(--bgt));
+  animation-timing-function: ease-in-out;
+  animation-direction: alternate;
+}
+@keyframes lynx-bg-drift-a {
+  0% {
+    transform: translate3d(-6%, -4%, 0) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translate3d(5%, 3%, 0) rotate(8deg) scale(1.1);
+  }
+  100% {
+    transform: translate3d(-2%, 6%, 0) rotate(-6deg) scale(1.05);
+  }
+}
+@keyframes lynx-bg-drift-b {
+  0% {
+    transform: translate3d(5%, 4%, 0) scale(1.1);
+  }
+  100% {
+    transform: translate3d(-6%, -5%, 0) rotate(-10deg) scale(0.95);
+  }
+}
+
+/* Waves: two soft wave bands along the bottom, sliding opposite ways at different speeds. */
+:is(:root[data-bg='waves'], .lynx-bg[data-bg='waves'])::before,
+:is(:root[data-bg='waves'], .lynx-bg[data-bg='waves'])::after {
+  top: auto;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 120' preserveAspectRatio='none'%3E%3Cpath d='M0 60Q150 0 300 60T600 60T900 60T1200 60V120H0Z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 120' preserveAspectRatio='none'%3E%3Cpath d='M0 60Q150 0 300 60T600 60T900 60T1200 60V120H0Z'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+}
+:is(:root[data-bg='waves'], .lynx-bg[data-bg='waves'])::before {
+  --bg-a: 0.2;
+  left: calc(-900px * var(--bgu));
+  height: 36%;
+  background: linear-gradient(to bottom, var(--bg-c1), var(--bg-c2));
+  -webkit-mask-size: calc(900px * var(--bgu)) 100%;
+  mask-size: calc(900px * var(--bgu)) 100%;
+  animation-name: lynx-bg-wave-a;
+  animation-duration: calc(48s * var(--bgt));
+}
+:is(:root[data-bg='waves'], .lynx-bg[data-bg='waves'])::after {
+  --bg-a: 0.16;
+  right: calc(-640px * var(--bgu));
+  height: 24%;
+  background: linear-gradient(to bottom, var(--bg-c3), var(--bg-c1));
+  -webkit-mask-size: calc(640px * var(--bgu)) 100%;
+  mask-size: calc(640px * var(--bgu)) 100%;
+  animation-name: lynx-bg-wave-b;
+  animation-duration: calc(32s * var(--bgt));
+}
+@keyframes lynx-bg-wave-a {
+  to {
+    transform: translate3d(calc(900px * var(--bgu)), 0, 0);
+  }
+}
+@keyframes lynx-bg-wave-b {
+  to {
+    transform: translate3d(calc(-640px * var(--bgu)), 0, 0);
+  }
+}
+
+/* Grid: a perspective floor gliding toward the viewer, one cell every 20 s, under a horizon glow. */
+:is(:root[data-bg='grid'], .lynx-bg[data-bg='grid'])::before {
+  --bg-a: 0.32;
+  --bg-cell: calc(56px * var(--bgu));
+  top: 48%;
+  bottom: -70%;
+  left: -60%;
+  right: -60%;
+  background:
+    linear-gradient(var(--bg-line) 1px, transparent 1px) 0 0 / var(--bg-cell) var(--bg-cell),
+    linear-gradient(90deg, var(--bg-line) 1px, transparent 1px) 0 0 / var(--bg-cell) var(--bg-cell);
+  transform-origin: 50% 0;
+  transform: perspective(calc(320px * var(--bgu))) rotateX(60deg);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 35%);
+  mask-image: linear-gradient(to bottom, transparent, #000 35%);
+  animation-name: lynx-bg-grid;
+  animation-duration: calc(20s * var(--bgt));
+}
+:is(:root[data-bg='grid'], .lynx-bg[data-bg='grid'])::after {
+  --bg-a: 0.2;
+  background: radial-gradient(ellipse 70% 45% at 50% 48%, var(--bg-c1), transparent);
+}
+@keyframes lynx-bg-grid {
+  from {
+    transform: perspective(calc(320px * var(--bgu))) rotateX(60deg) translate3d(0, 0, 0);
+  }
+  to {
+    transform: perspective(calc(320px * var(--bgu))) rotateX(60deg) translate3d(0, var(--bg-cell), 0);
+  }
+}
+
+/* Stars: two fields of small dots drifting diagonally; the brighter one twinkles. */
+:is(:root[data-bg='stars'], .lynx-bg[data-bg='stars'])::before {
+  --bg-a: 0.6;
+  --bg-tile: calc(240px * var(--bgu));
+  inset: calc(-240px * var(--bgu));
+  background-image:
+    radial-gradient(circle at 12% 18%, var(--bg-star) 0 1px, transparent 1.6px),
+    radial-gradient(circle at 63% 9%, var(--bg-star) 0 0.8px, transparent 1.4px),
+    radial-gradient(circle at 38% 52%, var(--bg-star) 0 1.2px, transparent 1.8px),
+    radial-gradient(circle at 84% 44%, var(--bg-star) 0 0.8px, transparent 1.4px),
+    radial-gradient(circle at 22% 83%, var(--bg-star) 0 0.9px, transparent 1.5px),
+    radial-gradient(circle at 71% 76%, var(--bg-star) 0 1px, transparent 1.6px);
+  background-size: var(--bg-tile) var(--bg-tile);
+  animation-name: lynx-bg-stars-a;
+  animation-duration: calc(80s * var(--bgt));
+}
+:is(:root[data-bg='stars'], .lynx-bg[data-bg='stars'])::after {
+  --bg-a: 0.8;
+  --bg-tile: calc(330px * var(--bgu));
+  inset: calc(-330px * var(--bgu));
+  background-image:
+    radial-gradient(circle at 30% 30%, var(--bg-star) 0 1.4px, var(--bg-c3) 2px, transparent 4px),
+    radial-gradient(circle at 78% 62%, var(--bg-star) 0 1.2px, var(--bg-c3) 1.8px, transparent 3.5px),
+    radial-gradient(circle at 48% 88%, var(--bg-star) 0 1.3px, var(--bg-c3) 2px, transparent 4px);
+  background-size: var(--bg-tile) var(--bg-tile);
+  animation:
+    lynx-bg-stars-b calc(90s * var(--bgt)) linear infinite,
+    lynx-bg-twinkle calc(9s * var(--bgt)) ease-in-out infinite alternate;
+}
+@keyframes lynx-bg-stars-a {
+  to {
+    transform: translate3d(var(--bg-tile), calc(var(--bg-tile) * -1), 0);
+  }
+}
+@keyframes lynx-bg-stars-b {
+  to {
+    transform: translate3d(var(--bg-tile), var(--bg-tile), 0);
+  }
+}
+@keyframes lynx-bg-twinkle {
+  from {
+    opacity: calc(var(--bg-a) * var(--bg-k) * var(--bg-o) * 0.35);
+  }
+  to {
+    opacity: calc(var(--bg-a) * var(--bg-k) * var(--bg-o));
+  }
+}
+
+/* Flow: two wide, soft diagonal color bands sweeping slowly back and forth across each other. */
+:is(:root[data-bg='flow'], .lynx-bg[data-bg='flow'])::before {
+  --bg-a: 0.3;
+  inset: -50%;
+  background: linear-gradient(
+    115deg,
+    transparent 15%,
+    var(--bg-c1) 32%,
+    transparent 45%,
+    var(--bg-c2) 60%,
+    transparent 78%
+  );
+  animation-name: lynx-bg-flow-a;
+  animation-duration: calc(45s * var(--bgt));
+  animation-timing-function: ease-in-out;
+  animation-direction: alternate;
+}
+:is(:root[data-bg='flow'], .lynx-bg[data-bg='flow'])::after {
+  --bg-a: 0.22;
+  inset: -50%;
+  background: linear-gradient(200deg, transparent 30%, var(--bg-c3) 48%, transparent 66%);
+  animation-name: lynx-bg-flow-b;
+  animation-duration: calc(70s * var(--bgt));
+  animation-timing-function: ease-in-out;
+  animation-direction: alternate;
+}
+@keyframes lynx-bg-flow-a {
+  from {
+    transform: translate3d(-12%, -6%, 0) rotate(-6deg);
+  }
+  to {
+    transform: translate3d(12%, 6%, 0) rotate(6deg);
+  }
+}
+@keyframes lynx-bg-flow-b {
+  from {
+    transform: translate3d(10%, -8%, 0) rotate(4deg);
+  }
+  to {
+    transform: translate3d(-10%, 8%, 0) rotate(-8deg);
+  }
+}
+
+/*
+ * Lynx: the mascot on its cassette flies across with a long equalizer trail (each bar its own hue,
+ * the whole trail slowly shifting), through pixel sparkles drifting the other way. Elements drawn by
+ * LynxFlight.tsx; six passes of 32 s at different heights and slopes, the height switched while it is
+ * off screen. Positions use `left` / `top` (percent of the layer) so the same rules draw the tile.
+ */
+.lynx-flight {
+  --lf-star: var(--accent-500);
+  --lf-tint: var(--accent-700);
+  --lf-u: 1vh;
+  --lf-w: 135px;
+  --lf-h: 96px;
+  --lf-bar: 10px;
+  --lf-gap: 4px;
+  --lf-eq-lo: 14px;
+  --lf-eq-hi: 60px;
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: calc(0.4 + 0.6 * var(--bg-o));
+}
+.dark .lynx-flight {
+  --lf-star: #fff;
+  --lf-tint: var(--accent-300);
+}
+.lynx-flight-mini {
+  --lf-u: 1%;
+  --lf-w: 40px;
+  --lf-h: 28px;
+  --lf-bar: 3px;
+  --lf-gap: 1.5px;
+  --lf-eq-lo: 4px;
+  --lf-eq-hi: 16px;
+  position: absolute;
+  opacity: 1;
+}
+.lynx-sparkle {
+  position: absolute;
+  left: 105%;
+  width: 4px;
+  height: 4px;
+  animation:
+    lynx-drift var(--d) linear infinite var(--dl),
+    lynx-sparkle 1.2s steps(1) infinite var(--sl);
+}
+.lynx-sparkle.tint {
+  --lf-star: var(--lf-tint);
+}
+.lynx-flight-mini .lynx-sparkle {
+  scale: 0.45;
+}
+@keyframes lynx-drift {
+  from {
+    left: 105%;
+  }
+  to {
+    left: -5%;
+  }
+}
+@keyframes lynx-sparkle {
+  0% {
+    box-shadow: 0px 0px 0 0 var(--lf-star);
+  }
+  25% {
+    box-shadow: 0px 0px 0 0 var(--lf-star), 4px 0px 0 0 var(--lf-star), -4px 0px 0 0 var(--lf-star), 0px 4px 0 0 var(--lf-star), 0px -4px 0 0 var(--lf-star);
+  }
+  50% {
+    box-shadow: 4px 0px 0 0 var(--lf-star), 8px 0px 0 0 var(--lf-star), -4px 0px 0 0 var(--lf-star), -8px 0px 0 0 var(--lf-star), 0px 4px 0 0 var(--lf-star), 0px 8px 0 0 var(--lf-star), 0px -4px 0 0 var(--lf-star), 0px -8px 0 0 var(--lf-star);
+  }
+  75% {
+    box-shadow: 12px 0px 0 0 var(--lf-star), -12px 0px 0 0 var(--lf-star), 0px 12px 0 0 var(--lf-star), 0px -12px 0 0 var(--lf-star), 8px 8px 0 0 var(--lf-star), -8px 8px 0 0 var(--lf-star), 8px -8px 0 0 var(--lf-star), -8px -8px 0 0 var(--lf-star);
+  }
+}
+.lynx-flyer {
+  position: absolute;
+  top: 38%;
+  left: 0;
+  display: flex;
+  align-items: center;
+  animation:
+    lynx-cross 32s linear infinite,
+    lynx-bob 1.2s ease-in-out infinite alternate,
+    lynx-lane 192s steps(1) infinite,
+    lynx-slope 192s linear infinite;
+}
+.lynx-flight-mini .lynx-flyer {
+  animation-duration: 9s, 1.2s, 54s, 54s;
+}
+@keyframes lynx-cross {
+  from {
+    left: 0;
+    transform: translateX(-100%);
+  }
+  to {
+    left: 100%;
+    transform: translateX(0);
+  }
+}
+@keyframes lynx-bob {
+  from {
+    margin-top: calc(-0.5 * var(--lf-u));
+  }
+  to {
+    margin-top: calc(0.5 * var(--lf-u));
+  }
+}
+@keyframes lynx-lane {
+  0.0000% {
+    top: 18%;
+  }
+  16.6667% {
+    top: 64%;
+  }
+  33.3333% {
+    top: 32%;
+  }
+  50.0000% {
+    top: 80%;
+  }
+  66.6667% {
+    top: 48%;
+  }
+  83.3333% {
+    top: 10%;
+  }
+}
+@keyframes lynx-slope {
+  0.0000% {
+    translate: 0 calc(6 * var(--lf-u));
+  }
+  16.6657% {
+    translate: 0 calc(-4 * var(--lf-u));
+  }
+  16.6667% {
+    translate: 0 calc(-8 * var(--lf-u));
+  }
+  33.3323% {
+    translate: 0 calc(6 * var(--lf-u));
+  }
+  33.3333% {
+    translate: 0 calc(4 * var(--lf-u));
+  }
+  49.9990% {
+    translate: 0 calc(10 * var(--lf-u));
+  }
+  50.0000% {
+    translate: 0 calc(-10 * var(--lf-u));
+  }
+  66.6657% {
+    translate: 0 calc(-2 * var(--lf-u));
+  }
+  66.6667% {
+    translate: 0 calc(0 * var(--lf-u));
+  }
+  83.3323% {
+    translate: 0 calc(8 * var(--lf-u));
+  }
+  83.3333% {
+    translate: 0 calc(8 * var(--lf-u));
+  }
+  99.9990% {
+    translate: 0 calc(-6 * var(--lf-u));
+  }
+}
+.lynx-trail {
+  display: flex;
+  align-items: center;
+  gap: var(--lf-gap);
+  height: var(--lf-eq-hi);
+  margin-right: calc(var(--lf-w) * 0.1);
+  animation: lynx-hue 12s linear infinite;
+}
+.lynx-trail i {
+  display: block;
+  width: var(--lf-bar);
+  border-radius: 2px;
+  background: linear-gradient(to top, hsl(var(--h) 85% 38%), hsl(var(--h) 90% 58%), hsl(var(--h) 95% 75%));
+  animation: lynx-eq 0.9s ease-in-out infinite alternate;
+}
+@keyframes lynx-eq {
+  from {
+    height: var(--lf-eq-lo);
+  }
+  to {
+    height: var(--lf-eq-hi);
+  }
+}
+@keyframes lynx-hue {
+  to {
+    filter: hue-rotate(360deg);
+  }
+}
+.lynx-sprite {
+  flex: none;
+  width: var(--lf-w);
+  height: var(--lf-h);
+  background-repeat: no-repeat;
+  background-size: calc(var(--lf-w) * 4) var(--lf-h);
+  image-rendering: pixelated;
+  animation: lynx-frames 0.5s steps(4) infinite;
+}
+@keyframes lynx-frames {
+  to {
+    background-position-x: calc(var(--lf-w) * -4);
+  }
+}
+/* Still (and reduced motion): the lynx rests on the left third, sparkles where they are. */
+:root[data-bg-motion='still'] .lynx-flight:not(.lynx-flight-mini) *,
+:root[data-bg-motion='still'] .lynx-flight:not(.lynx-flight-mini) {
+  animation: none;
+}
+:root[data-bg-motion='still'] .lynx-flight:not(.lynx-flight-mini) .lynx-flyer {
+  left: 18%;
+}
+:root[data-bg-motion='still'] .lynx-flight:not(.lynx-flight-mini) .lynx-sparkle {
+  left: var(--still-x, 50%);
+  box-shadow: 0px 0px 0 0 var(--lf-star), 4px 0px 0 0 var(--lf-star), -4px 0px 0 0 var(--lf-star), 0px 4px 0 0 var(--lf-star), 0px -4px 0 0 var(--lf-star);
+}
+@media (prefers-reduced-motion: reduce) {
+  .lynx-flight *,
+  .lynx-flight {
+    animation: none !important;
+  }
+  .lynx-flight .lynx-flyer {
+    left: 18%;
+  }
+  .lynx-flight .lynx-sparkle {
+    left: var(--still-x, 50%);
+    box-shadow: 0px 0px 0 0 var(--lf-star), 4px 0px 0 0 var(--lf-star), -4px 0px 0 0 var(--lf-star), 0px 4px 0 0 var(--lf-star), 0px -4px 0 0 var(--lf-star);
+  }
+}
+
+/*
+ * Theme switch over an animated background (appearance.ts `applyTheme`): the colours fade instead of
+ * the circular reveal, which would freeze the background under a snapshot of the page.
+ */
+:root.theme-fade,
+:root.theme-fade *,
+:root.theme-fade::before,
+:root.theme-fade::after {
+  transition:
+    background-color 0.7s ease,
+    border-color 0.7s ease,
+    color 0.7s ease,
+    fill 0.7s ease,
+    stroke 0.7s ease,
+    opacity 0.7s ease !important;
+}
+
+/* Still: the same pattern, at rest. Reduced motion: nothing moves anywhere, previews included. */
+:root[data-bg-motion='still']::before,
+:root[data-bg-motion='still']::after {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-bg]::before,
+  :root[data-bg]::after,
+  .lynx-bg::before,
+  .lynx-bg::after {
+    animation: none !important;
+  }
+}
+
+/*
+ * Glass cards: the outermost surfaces of the page (cards in the main column, the side column and the
+ * footer) turn translucent with a blur, so the background shows through; nested surfaces stay as they
+ * are (one blur per card, never stacked). The drawer and dialogs keep their solid surface.
+ */
+:root[data-bg][data-cards='glass'] :is(main, aside, footer) .bg-surface:not(.bg-surface .bg-surface) {
+  background-color: color-mix(in srgb, var(--surface) var(--bg-glass), transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  backdrop-filter: blur(12px) saturate(1.2);
+}

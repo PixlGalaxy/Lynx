@@ -1,6 +1,8 @@
-// Panel appearance: theme mode (light / dark / system) and accent palette. The server keeps both in
-// the user's prefs (`/api/me/prefs`) so they follow the user across devices; localStorage is only a
-// first-paint cache read by public/theme.js before React loads.
+// Panel appearance: theme mode (light / dark / system), accent palette and background. The server
+// keeps them in the user's prefs (`/api/me/prefs`) so they follow the user across devices;
+// localStorage is only a first-paint cache read by public/theme.js before React loads.
+
+import { backgroundAttrs, DEFAULT_BACKGROUND, isPlain, parseBackground, type Background } from './background'
 
 export const THEMES = ['light', 'dark', 'system'] as const
 export type ThemeMode = (typeof THEMES)[number]
@@ -45,10 +47,18 @@ export const isAccentId = (v: unknown): v is AccentId => ACCENTS.some((a) => a.i
 
 const THEME_KEY = 'lynx:theme'
 const ACCENT_KEY = 'lynx:accent'
+const BG_KEY = 'lynx:bg'
 
 function store(key: string, value: string) {
   try {
     localStorage.setItem(key, value)
+  } catch {
+    // storage blocked inside some iframes
+  }
+}
+function forget(key: string) {
+  try {
+    localStorage.removeItem(key)
   } catch {
     // storage blocked inside some iframes
   }
@@ -72,6 +82,7 @@ const notify = () => listeners.forEach((fn) => fn())
 const media = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-color-scheme: dark)') : undefined
 let mode: ThemeMode = isThemeMode(load(THEME_KEY)) ? (load(THEME_KEY) as ThemeMode) : DEFAULT_THEME
 let accent: AccentId = isAccentId(load(ACCENT_KEY)) ? (load(ACCENT_KEY) as AccentId) : DEFAULT_ACCENT
+let background: Background = parseBackground(load(BG_KEY)) ?? DEFAULT_BACKGROUND
 
 function paintTheme() {
   const dark = mode === 'system' ? (media?.matches ?? true) : mode === 'dark'
@@ -90,6 +101,10 @@ export function getTheme(): ThemeMode {
 export function getAccent(): AccentId {
   return accent
 }
+/** Background choice; `style: 'none'` is the plain default. */
+export function getBackground(): Background {
+  return background
+}
 export function isDark(): boolean {
   return document.documentElement.classList.contains('dark')
 }
@@ -103,6 +118,10 @@ type ViewTransitionDoc = Document & {
  * that supports View Transitions, the new theme grows out of the button as a circle; without
  * it, or when the user prefers reduced motion, it switches at once.
  */
+/** Length of the colour fade of a theme switch over an animated background (index.css matches it). */
+const THEME_FADE_MS = 700
+let fadeTimer = 0
+
 export function applyTheme(next: ThemeMode, origin?: { x: number; y: number }) {
   const update = () => {
     mode = next
@@ -116,6 +135,17 @@ export function applyTheme(next: ThemeMode, origin?: { x: number; y: number }) {
   if (!origin || !doc.startViewTransition || reduced || wasDark === willBeDark) {
     update()
     notify()
+    return
+  }
+  // An animated background would freeze under the reveal (a View Transition animates a snapshot of
+  // the page): fade the colours instead, so it keeps moving (`.theme-fade` in index.css).
+  if (!isPlain(background) && background.motion === 'animated') {
+    const root = document.documentElement
+    root.classList.add('theme-fade')
+    update()
+    notify()
+    window.clearTimeout(fadeTimer)
+    fadeTimer = window.setTimeout(() => root.classList.remove('theme-fade'), THEME_FADE_MS + 100)
     return
   }
   const { x, y } = origin
@@ -148,8 +178,32 @@ export function applyAccent(next: AccentId) {
   notify()
 }
 
+/** Show a background (data attributes on <html>, read by the CSS in index.css) and cache it. */
+export function applyBackground(next: Background) {
+  background = next
+  // The plain default with untouched options is not cached at all, like before backgrounds existed.
+  if (isPlain(next) && JSON.stringify(next) === JSON.stringify(DEFAULT_BACKGROUND)) forget(BG_KEY)
+  else store(BG_KEY, JSON.stringify(next))
+  const root = document.documentElement
+  for (const [name, value] of Object.entries(backgroundAttrs(next))) {
+    if (value === null) root.removeAttribute(name)
+    else root.setAttribute(name, value)
+  }
+  notify()
+}
+
 /** Apply what the server has for the user (sign-in); unknown or missing values keep the cached ones. */
-export function applySaved(theme: string | null | undefined, accentId: string | null | undefined) {
+export function applySaved(
+  theme: string | null | undefined,
+  accentId: string | null | undefined,
+  bg?: unknown,
+) {
   if (isThemeMode(theme)) applyTheme(theme)
   if (isAccentId(accentId)) applyAccent(accentId)
+  // null on the server is the plain default; a value this panel does not know keeps the cached one.
+  if (bg === null) applyBackground(DEFAULT_BACKGROUND)
+  else if (bg !== undefined) {
+    const parsed = parseBackground(bg)
+    if (parsed) applyBackground(parsed)
+  }
 }

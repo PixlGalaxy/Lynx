@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useBackground } from './components/BackgroundPicker'
+import { LynxFlight } from './components/LynxFlight'
 import { PipView } from './components/PipView'
 import { ReconnectingOverlay } from './components/Reconnecting'
 import { readTab, Shell, type TabId } from './components/Shell'
@@ -19,13 +21,13 @@ type Phase =
   | { kind: 'ready'; conn: Connection }
   | { kind: 'expired' }
 
-/** Language, theme and accent saved for the user (they follow the user across devices). */
+/** Language, theme, accent and background saved for the user (they follow the user across devices). */
 async function applyInitialPrefs(conn: Connection) {
   let saved: string | null = null
   try {
     const prefs = await api.prefs()
     saved = prefs.locale
-    applySaved(prefs.theme, prefs.accent)
+    applySaved(prefs.theme, prefs.accent, prefs.background)
   } catch (error) {
     console.warn('[lynx] prefs', error)
   }
@@ -39,8 +41,11 @@ function Panel() {
   const compact = useCompactLayout()
   const [tab, setTab] = useState<TabId>(readTab)
   const { online } = useBackendHealth()
+  const background = useBackground()
   return (
     <>
+      {/* The Lynx background needs elements; the other styles are CSS layers of <html>. */}
+      {background.style === 'lynx' && !compact && <LynxFlight />}
       <div inert={!online}>{compact ? <PipView tab={tab} /> : <Shell tab={tab} onTab={setTab} />}</div>
       {!online && <ReconnectingOverlay compact={compact} />}
     </>
