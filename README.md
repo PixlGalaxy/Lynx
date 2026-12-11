@@ -2,8 +2,8 @@
 
 A Discord music bot with a built-in panel that opens as a Discord Activity.
 
-- Play from YouTube, YouTube Music, Spotify and anything yt-dlp supports, streamed without downloading whole files.
-- Manage the queue, seek, read synced lyrics and change settings from the Activity panel.
+- Play from YouTube, YouTube Music, Spotify and anything yt-dlp supports; each voice channel keeps the audio of its previous, current and next few tracks on disk, so they start at once.
+- Manage the queue, seek, read synced lyrics, see each track's genres, add tracks back from your History tab (to the queue or to play next) and change settings from the Activity panel.
 - Resumes where it left off after a restart, as long as someone is still in the voice channel.
 - Can run several bots at once, so different voice channels in the same server each get their own music.
 - Optional AI radio (`/radio`) based on your listening history, powered by your own Ollama server.
@@ -29,9 +29,38 @@ All settings are environment variables; see [.env.example](.env.example).
 
 Every playlist, album or artist page a user adds (with `/play` or from the panel) is saved to that user's Playlists tab in the panel: only its name, image, platform and URL. `MAX_STORED_PLAYLISTS` (default `20`, `0` turns saving off) caps the list per user; when it is full the least recently used unpinned entry is dropped, and when every entry is pinned new ones are not saved. Nothing is saved for users who turned their listening history off. The songs of a list are cached for 60 minutes per URL and shared by every user and server, and the panel's refresh button is limited per user (once every 5 seconds; spamming it blocks refreshes for 5 minutes), so popular lists do not flood Spotify or YouTube with requests.
 
+### Saved track audio
+
+Each voice channel keeps on disk, under `DATA_DIR/streams/{guild}/{channel}/audio/`, the audio of the previous track, the one playing and the next `PREFETCH_TRACKS`. Tracks up to 20 minutes are saved whole, longer ones only their first 20 minutes; the rest streams, with a fresh stream URL fetched about a minute before the saved part ends. A saved track plays without asking YouTube for a stream URL (YouTube refuses an old one after a few minutes; a refused URL is replaced at once). Other files are deleted as the queue moves on, and a channel's folder goes when its queue is deleted or the bot leaves. A restart or an update keeps it, so a resumed queue plays at once.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PREFETCH_TRACKS` | `2` | Upcoming tracks each player prepares and saves while one plays, one at a time, a few seconds apart. `0` turns it off; at most `5`. |
+| `STREAM_CACHE_MAX_MB` | `10240` (10 GB) | Disk for everything under `DATA_DIR/streams`, saved audio included, all channels together. Past it, the oldest files of channels that are not playing go first; the tracks playing are never touched, and when nothing more can go new tracks stream instead of being saved. |
+| `DOWNLOAD_LIMIT_MBPS` | `100` | Speed cap for saving track audio, in megabits per second (100 is about 12.5 MB/s), all channels and bots together, so downloads never fill the network. `0`: no cap. |
+
+Every request for a stream asks for at most 8 MiB (saving and playing alike; the next range follows when one ends): YouTube sends a larger range at playback speed. Playback itself is paced by the audio, and `YTDLP_LIMIT_RATE` still caps the yt-dlp fallback (HLS and live streams).
+
+### Genres
+
+Genres of the tracks played and queued are looked up in the background, shown in the panel as soon as a track gets them, and used by the radio. Only real tags count: a track nobody tagged stays without genres, and Ollama is never asked for them. Sources, in order:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `LASTFM_API_KEY` | empty | Last.fm (track tags, then the artist's). Only used when set. Last.fm now requires a Pro subscription for these methods, so a free key is refused and Last.fm is skipped. |
+| `MUSICBRAINZ_USER_AGENT` | empty | Required by MusicBrainz: a contact, for example `"Lynx/1.0 (you@example.com)"`. Genres by ISRC or search, from the recording, else its album, else its artist; one request per second. |
+| `LISTENBRAINZ_TOKEN` | empty | Optional: the same MusicBrainz genres for many tracks per request, so a playlist is tagged in seconds instead of track by track. Free account; the token is under Settings > User token on [listenbrainz.org](https://listenbrainz.org/settings/). |
+| `DEEZER_ENABLED` | `true` | Deezer (no key): the genres of the track's album when MusicBrainz has none. Broad genres only ("Dance", "Rap/Hip Hop"). |
+
+A track found without genres is looked up again when it is played 7 days later, then after 14 more days; after that third round it is given up.
+
+### Radio suggestions
+
+Besides your own listening history, the radio (`AI_ENABLED=true`) suggests tracks like your favorites from every source set up: ListenBrainz's radio of your favorite artists (with `LISTENBRAINZ_TOKEN`), Deezer's artists related to your most played ones and their top tracks (unless `DEEZER_ENABLED=false`), and Last.fm's similar tracks and artists (only with `LASTFM_API_KEY`). A radio prompt that names genres also brings popular tracks of those genres: ListenBrainz's radio of the genre (fine genres such as bachata or dubstep), Deezer's chart of the genre (broad genres only), Last.fm's top tracks of the tag (with its key), and the most played tracks of those genres in Lynx's own catalog. Live versions, a cappella, medleys and DJ mixes are left out.
+
 ### Ollama on a shared GPU
 
-The AI radio and the genre tagger use Ollama only when a model is usable, so the GPU can be shared with other workloads:
+The AI radio uses Ollama only when a model is usable, so the GPU can be shared with other workloads:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -42,7 +71,7 @@ The AI radio and the genre tagger use Ollama only when a model is usable, so the
 | `OLLAMA_KEEP_ALIVE` | `30m` | How long Ollama keeps the preferred model loaded after use. |
 | `OLLAMA_TIMEOUT_SECS` | `120` | Timeout of each model load and chat request. |
 
-Before each use Lynx asks Ollama which models are loaded (`/api/ps`, cached for 30 seconds). If the preferred model is loaded it is used; otherwise, if any checked model is loaded, that one is used and nothing is loaded. Only when no acceptable model is in memory does Lynx load the preferred one. If that fails (for example, not enough GPU memory), it checks again for a checked model, waits `OLLAMA_LOAD_RETRY_SECS` (the radio shows "waiting in line"), checks once more and retries the load once. If that fails too, the radio continues with the algorithm alone. The tagger never waits: it uses a model only if one is already loaded or loads right away, and otherwise leaves the track for later. Lynx never unloads other models, and does not change the keep-alive of an alternate model it borrows.
+Before each use Lynx asks Ollama which models are loaded (`/api/ps`, cached for 30 seconds). If the preferred model is loaded it is used; otherwise, if any checked model is loaded, that one is used and nothing is loaded. Only when no acceptable model is in memory does Lynx load the preferred one. If that fails (for example, not enough GPU memory), it checks again for a checked model, waits `OLLAMA_LOAD_RETRY_SECS` (the radio shows "waiting in line"), checks once more and retries the load once. If that fails too, the radio continues with the algorithm alone. Lynx never unloads other models, and does not change the keep-alive of an alternate model it borrows.
 
 On startup the main bot uploads its own button icons as application emojis of its Discord application (16 small PNGs from [assets/emojis/](assets/emojis/), only the missing ones; nothing is ever deleted). If that fails, the buttons simply show text only. To change the icons, edit and run `scripts/gen-emojis.mjs`; emojis are matched by name, so delete the old one in the Developer Portal (Emojis tab) for a redrawn icon to be uploaded again.
 
