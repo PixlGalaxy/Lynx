@@ -384,7 +384,6 @@ impl AiEngine {
             info!(
                 lastfm = tagger.lastfm.is_some(),
                 musicbrainz = tagger.musicbrainz.is_some(),
-                ollama = tagger.ollama.is_some(),
                 "genre tagger started"
             );
             out.push(tokio::spawn(tagger.run(stop.clone())));
@@ -400,7 +399,6 @@ impl AiEngine {
             store: self.inner.store.clone(),
             lastfm: self.inner.lastfm.clone(),
             musicbrainz: self.inner.musicbrainz.clone(),
-            ollama: self.inner.ollama.clone(),
             artist_ttl: self.inner.settings.cache_ttl,
             wake: self.inner.tagger_wake.clone(),
         }

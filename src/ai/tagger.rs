@@ -1,10 +1,10 @@
-//! Background genre tagging: Last.fm (track, then artist) -> MusicBrainz -> Ollama, normalized to the
-//! taxonomy. Never blocks playback; waits on a `Notify` when the queue is empty.
+//! Background genre tagging: Last.fm (track, then artist) -> MusicBrainz, normalized to the
+//! taxonomy. Only real tags count: a track nobody tagged stays without genres, and tags the
+//! taxonomy does not know are left out. Ollama is never asked here (it is only for the radio).
+//! Never blocks playback; waits on a `Notify` when the queue is empty.
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use serde::Deserialize;
-use serde_json::json;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
@@ -12,12 +12,11 @@ use tracing::{debug, warn};
 use super::{
     lastfm::LastFm,
     musicbrainz::MusicBrainz,
-    ollama::{LlmSlot, Ollama, Patience},
-    taxonomy::{self, GENRES},
+    taxonomy,
     ApiError,
 };
 use crate::{
-    sources::{text::normalize, TrackOrigin},
+    sources::TrackOrigin,
     store::{CatalogTrack, Store, Tag, TagSource},
 };
 
@@ -29,15 +28,12 @@ const ERROR_BACKOFF: Duration = Duration::from_secs(30);
 /// Pause between tracks so the tagger never takes the whole Last.fm budget from radio jobs.
 const PACING: Duration = Duration::from_millis(400);
 const MAX_GENRES: usize = 5;
-const TAG_MAP_NS: &str = "tag_map";
-const TAG_MAP_TTL: Duration = Duration::from_secs(180 * 86_400);
 
 #[derive(Clone)]
 pub struct Tagger {
     pub(crate) store: Store,
     pub(crate) lastfm: Option<LastFm>,
     pub(crate) musicbrainz: Option<MusicBrainz>,
-    pub(crate) ollama: Option<Ollama>,
     pub(crate) artist_ttl: Duration,
     pub(crate) wake: Arc<Notify>,
 }
@@ -45,11 +41,6 @@ pub struct Tagger {
 #[derive(Debug)]
 enum TagError {
     Cancelled,
-    /// Ollama was busy with a radio job; try again later without counting an attempt.
-    Busy,
-    /// No acceptable model is loaded and the preferred one did not load quickly (shared GPU):
-    /// leave the track pending without counting an attempt and move on.
-    NoModel,
     Api(String),
 }
 
@@ -64,7 +55,7 @@ impl From<ApiError> for TagError {
 
 impl Tagger {
     pub fn is_useful(&self) -> bool {
-        self.lastfm.is_some() || self.musicbrainz.is_some() || self.ollama.is_some()
+        self.lastfm.is_some() || self.musicbrainz.is_some()
     }
 
     pub async fn run(self, stop: CancellationToken) {
@@ -84,8 +75,6 @@ impl Tagger {
                 }
                 continue;
             }
-            let total = batch.len();
-            let mut deferred = 0;
             for t in batch {
                 if stop.is_cancelled() {
                     return;
@@ -99,11 +88,6 @@ impl Tagger {
                         PACING
                     }
                     Err(TagError::Cancelled) => return,
-                    Err(TagError::Busy) => ERROR_BACKOFF,
-                    Err(TagError::NoModel) => {
-                        deferred += 1;
-                        PACING
-                    }
                     Err(TagError::Api(e)) => {
                         debug!(track = %t.key, error = %e, "tagging failed");
                         let _ = self.store.record_tag_failure(t.id, MAX_ATTEMPTS).await;
@@ -119,13 +103,6 @@ impl Tagger {
                     break;
                 }
             }
-            if deferred == total {
-                // Every pending track waits for the model: do not spin on the same batch.
-                tokio::select! {
-                    _ = tokio::time::sleep(ERROR_BACKOFF) => {}
-                    _ = stop.cancelled() => return,
-                }
-            }
         }
     }
 
@@ -139,14 +116,13 @@ impl Tagger {
         let mut genres: Genres = HashMap::new();
 
         // Last.fm failing (down, rate limited, or the key may not call a method) is not the end:
-        // MusicBrainz and Ollama below still tag the track.
+        // MusicBrainz below still tags the track.
         if let Some(lfm) = &self.lastfm {
             if !title.is_empty() && !artist.is_empty() {
                 match lfm.track_tags(&artist, &title, c).await {
                     Ok(raw) => {
-                        let (g, unknown) = taxonomy::normalize_weighted(&raw, MAX_GENRES);
+                        let (g, _) = taxonomy::normalize_weighted(&raw, MAX_GENRES);
                         merge(g, 1.0, TagSource::Lastfm, &mut genres);
-                        merge(self.map_unknown(&unknown, c).await, 0.8, TagSource::Lastfm, &mut genres);
                     }
                     Err(ApiError::Cancelled) => return Err(TagError::Cancelled),
                     Err(e) => debug!(error = %e, "Last.fm track tags failed; trying the other sources"),
@@ -163,35 +139,10 @@ impl Tagger {
         if genres.is_empty() {
             if let Some(mb) = &self.musicbrainz {
                 let raw = mb.recording_tags(t.isrc.as_deref(), &artist, &title, c).await?;
-                let (g, unknown) = taxonomy::normalize_weighted(&raw, MAX_GENRES);
+                let (g, _) = taxonomy::normalize_weighted(&raw, MAX_GENRES);
                 merge(g, 1.0, TagSource::Musicbrainz, &mut genres);
-                merge(
-                    self.map_unknown(&unknown, c).await,
-                    0.8,
-                    TagSource::Musicbrainz,
-                    &mut genres,
-                );
             }
         }
-        if genres.is_empty() {
-            if let Some(o) = &self.ollama {
-                // Background work never waits for the GPU: radio jobs come first.
-                let Some(permit) = o.try_acquire() else {
-                    return Err(TagError::Busy);
-                };
-                // Only a model that is loaded or loads quickly; never waits for a busy GPU.
-                let Some(slot) = o
-                    .select_model(permit, Patience::Quick, c, &|_| {})
-                    .await
-                    .map_err(|_| TagError::Cancelled)?
-                else {
-                    return Err(TagError::NoModel);
-                };
-                let g = classify(o, &slot, &artist, &title, c).await?;
-                merge(g, 0.7, TagSource::Ollama, &mut genres);
-            }
-        }
-
         let weights: HashMap<&'static str, f64> = genres.iter().map(|(g, (w, _))| (*g, *w)).collect();
         Ok(taxonomy::finish(weights, MAX_GENRES)
             .into_iter()
@@ -232,69 +183,6 @@ impl Tagger {
         Ok(g)
     }
 
-    /// Map unknown raw tags with Ollama once; results (including "no genre") are cached.
-    async fn map_unknown(&self, unknown: &[(String, f64)], c: &CancellationToken) -> Vec<(&'static str, f64)> {
-        let mut out = Vec::new();
-        let mut ask: Vec<&(String, f64)> = Vec::new();
-        for u in unknown.iter().filter(|(_, w)| *w >= 0.3).take(8) {
-            match self.store.cache_get::<Vec<String>>(TAG_MAP_NS, &u.0).await {
-                Ok(Some(gs)) => out.extend(gs.iter().filter_map(|g| taxonomy::canonical(g)).map(|g| (g, u.1))),
-                _ => ask.push(u),
-            }
-        }
-        let (Some(o), false) = (&self.ollama, ask.is_empty()) else {
-            return out;
-        };
-        let Some(permit) = o.try_acquire() else { return out };
-        let Ok(Some(slot)) = o.select_model(permit, Patience::Quick, c, &|_| {}).await else {
-            return out;
-        };
-        #[derive(Deserialize)]
-        struct Resp {
-            mappings: Vec<Mapping>,
-        }
-        #[derive(Deserialize)]
-        struct Mapping {
-            tag: String,
-            #[serde(default)]
-            genres: Vec<String>,
-        }
-        let schema = json!({
-            "type": "object",
-            "properties": { "mappings": { "type": "array", "items": {
-                "type": "object",
-                "properties": {
-                    "tag": { "type": "string" },
-                    "genres": { "type": "array", "items": { "type": "string", "enum": GENRES }, "maxItems": 2 }
-                },
-                "required": ["tag", "genres"]
-            }}},
-            "required": ["mappings"]
-        });
-        let tags: Vec<&str> = ask.iter().map(|(t, _)| t.as_str()).collect();
-        let user = format!(
-            "Map each music tag to at most 2 genres from the allowed list, or an empty list if it is not a genre \
-             (moods, places, years, opinions). Tags: {}",
-            serde_json::to_string(&tags).unwrap_or_default()
-        );
-        let system = "You classify music tags into a fixed genre taxonomy. Answer only with JSON.";
-        match o.chat_json::<Resp>(&slot, system, &user, &schema, c).await {
-            Ok(r) => {
-                let by_tag: HashMap<String, Vec<String>> =
-                    r.mappings.into_iter().map(|m| (normalize(&m.tag), m.genres)).collect();
-                for (tag, w) in ask {
-                    let gs: Vec<&'static str> = by_tag
-                        .get(tag)
-                        .map(|v| v.iter().filter_map(|g| taxonomy::canonical(g)).collect())
-                        .unwrap_or_default();
-                    let _ = self.store.cache_put(TAG_MAP_NS, tag, &gs, TAG_MAP_TTL).await;
-                    out.extend(gs.into_iter().map(|g| (g, *w)));
-                }
-            }
-            Err(e) => debug!(error = %e, "tag mapping failed"),
-        }
-        out
-    }
 }
 
 type Genres = HashMap<&'static str, (f64, TagSource)>;
@@ -307,49 +195,6 @@ fn merge(list: Vec<(&'static str, f64)>, scale: f64, src: TagSource, genres: &mu
             *e = (w * scale, src);
         }
     }
-}
-
-/// Last resort: ask the model for 1-3 genres from the closed list.
-async fn classify(
-    o: &Ollama,
-    slot: &LlmSlot,
-    artist: &str,
-    title: &str,
-    c: &CancellationToken,
-) -> Result<Vec<(&'static str, f64)>, TagError> {
-    #[derive(Deserialize)]
-    struct Resp {
-        genres: Vec<String>,
-    }
-    let schema = json!({
-        "type": "object",
-        "properties": { "genres": { "type": "array", "items": { "type": "string", "enum": GENRES }, "minItems": 1, "maxItems": 3 } },
-        "required": ["genres"]
-    });
-    let user =
-        format!("Song: \"{title}\" by \"{artist}\". Pick 1 to 3 genres from the allowed list, most fitting first.");
-    let r: Resp = o
-        .chat_json(
-            slot,
-            "You are a music librarian. Answer only with JSON.",
-            &user,
-            &schema,
-            c,
-        )
-        .await?;
-    let mut out: Vec<(&'static str, f64)> = Vec::new();
-    for (i, g) in r
-        .genres
-        .iter()
-        .filter_map(|g| taxonomy::canonical(g))
-        .enumerate()
-        .take(3)
-    {
-        if !out.iter().any(|(x, _)| *x == g) {
-            out.push((g, 1.0 - 0.25 * i as f64));
-        }
-    }
-    Ok(out)
 }
 
 /// Artist and title to look up. Plain YouTube uploads are often "Artist - Title (Official Video)"
@@ -457,7 +302,6 @@ mod tests {
             store: store.clone(),
             lastfm: None,
             musicbrainz: None,
-            ollama: None,
             artist_ttl: Duration::from_secs(60),
             wake: Arc::new(Notify::new()),
         };

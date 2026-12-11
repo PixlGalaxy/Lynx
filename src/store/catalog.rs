@@ -376,6 +376,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retag_migration_requeues_failures_and_drops_guesses() {
+        let store = Store::open_in_memory().await.unwrap();
+        let mut c = store.pool().acquire().await.unwrap();
+        let ok = upsert_track(&mut c, &track("ok")).await.unwrap();
+        let failed = upsert_track(&mut c, &track("failed")).await.unwrap();
+        let guessed = upsert_track(&mut c, &track("guessed")).await.unwrap();
+        drop(c);
+        let tag = |t: &str, source| Tag {
+            tag: t.into(),
+            weight: 1.0,
+            source,
+        };
+        store.write_track_tags(ok, &[tag("rock", TagSource::Lastfm)]).await.unwrap();
+        store.write_track_tags(guessed, &[tag("pop", TagSource::Ollama)]).await.unwrap();
+        for _ in 0..4 {
+            store.record_tag_failure(failed, 4).await.unwrap();
+        }
+        sqlx::raw_sql(include_str!("../../migrations/0018_retag_without_guesses.sql"))
+            .execute(store.pool())
+            .await
+            .unwrap();
+        let pending: Vec<i64> = store.pending_tag_tracks(10).await.unwrap().iter().map(|t| t.id).collect();
+        assert!(pending.contains(&failed) && pending.contains(&guessed) && !pending.contains(&ok));
+        assert!(store.track_tags(guessed).await.unwrap().is_empty(), "guesses are gone");
+        assert_eq!(store.track_tags(ok).await.unwrap().len(), 1, "real tags stay");
+    }
+
+    #[tokio::test]
     async fn tag_queue() {
         let store = Store::open_in_memory().await.unwrap();
         let a = store.ensure_track(&track("a")).await.unwrap();
