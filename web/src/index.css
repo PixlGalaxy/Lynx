@@ -1378,9 +1378,10 @@ html {
 /*
  * Glass cards: the outermost surfaces of the page (cards in the main column, the side column and the
  * footer) turn translucent with a blur, so the background shows through; nested surfaces stay as they
- * are (one blur per card, never stacked). The drawer and dialogs keep their solid surface.
+ * are (one blur per card, never stacked). The drawer and dialogs keep their solid surface, and so do
+ * floating menus and popovers (`fixed`), which sit over other text and would be unreadable see-through.
  */
-:root[data-bg][data-cards='glass'] :is(main, aside, footer) .bg-surface:not(.bg-surface .bg-surface) {
+:root[data-bg][data-cards='glass'] :is(main, aside, footer) .bg-surface:not(.bg-surface .bg-surface, .fixed) {
   background-color: color-mix(in srgb, var(--surface) var(--bg-glass), transparent);
   -webkit-backdrop-filter: blur(12px) saturate(1.2);
   backdrop-filter: blur(12px) saturate(1.2);
@@ -1390,6 +1391,6 @@ html {
 :root[data-bg][data-cards='glass']
   :is(main, aside, footer)
   .bg-surface
-  .bg-surface:not(button, input, select, textarea, [role='radio'], .outline-dashed) {
+  .bg-surface:not(button, input, select, textarea, [role='radio'], .outline-dashed, .fixed) {
   background-color: transparent;
 }
