@@ -26,13 +26,21 @@ pub const MAX_STREAM_DURATION: Duration = Duration::from_secs(6 * 60 * 60);
 /// Direct HTTP read of the stream URL (normal case: songbird passes Opus through untouched).
 /// Seekable in both directions when the URL carries its byte length; then a prefetched `head`
 /// of the same stream serves the first bytes from disk.
-pub fn http_input(client: reqwest::Client, stream: &StreamInfo, head: Option<HeadFile>, refresher: Option<Refresher>) -> Input {
+/// `saved`: where the stream's audio is saved once downloaded (see `SeekableHttpRequest::with_saved`).
+pub fn http_input(
+    client: reqwest::Client,
+    stream: &StreamInfo,
+    head: Option<HeadFile>,
+    saved: Option<std::path::PathBuf>,
+    refresher: Option<Refresher>,
+) -> Input {
     let headers = stream_headers(stream);
     // With the length known, seeks become bounded range requests (YouTube only answers `bytes=a-b`)
     // instead of reading the stream up to the target, and seeking backward works.
     match content_length(&stream.url) {
         Some(len) => SeekableHttpRequest::new(client, stream.url.clone(), headers, len)
             .with_head(head)
+            .with_saved(saved)
             .with_refresher(refresher)
             .into(),
         None => HttpRequest::new_with_headers(client, stream.url.clone(), headers).into(),

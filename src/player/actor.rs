@@ -1314,13 +1314,15 @@ impl Player {
             .map_err(|e| e.to_string())?;
             (input, HeadFrom::Pipe)
         } else {
-            let head = match HeadKey::of(played_id(playable), &playable.stream) {
-                Some(key) => heads::lookup(&self.audio_dir(), &key).await,
+            let key = HeadKey::of(played_id(playable), &playable.stream);
+            let head = match &key {
+                Some(key) => heads::lookup(&self.audio_dir(), key).await,
                 None => None,
             };
             let from = if head.is_some() { HeadFrom::Disk } else { HeadFrom::Net };
+            let saved = key.map(|k| self.audio_dir().join(k.file_name()));
             let refresher = self.url_refresher(entry, playable);
-            (http_input(self.deps.http.clone(), &playable.stream, head, refresher), from)
+            (http_input(self.deps.http.clone(), &playable.stream, head, saved, refresher), from)
         };
         let call = self.call.clone();
         let handle = match tokio::time::timeout(VOICE_TIMEOUT, call.lock()).await {

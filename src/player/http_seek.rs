@@ -137,6 +137,9 @@ struct RangeRequest {
     /// Range requests made for this input (shared by clones), logged with each one.
     opened: Arc<AtomicU32>,
     refresh: UrlRefresh,
+    /// Where the track's audio is saved once its download finishes: a track that started on the
+    /// network switches to it the next time it needs a request (a broken body, a far seek).
+    saved: Option<PathBuf>,
 }
 
 pub(super) type Body = BoxStream<'static, io::Result<Bytes>>;
@@ -183,6 +186,7 @@ pub(super) async fn fetch_range(client: Client, url: String, headers: HeaderMap,
         timeouts: Timeouts::default(),
         opened: Arc::default(),
         refresh: UrlRefresh::default(),
+        saved: None,
     }
     .open_span(at, last)
     .await
@@ -404,6 +408,28 @@ impl SeekableHttpSource {
         src
     }
 
+    /// Read from the saved audio file when it is there now (see `RangeRequest::saved`) and covers
+    /// `pos`: the open body, if any, is dropped. True when it did.
+    fn adopt_saved(&mut self, pos: u64) -> bool {
+        if self.local_left(pos).is_some() {
+            return false;
+        }
+        let Some(path) = &self.req.saved else { return false };
+        let Ok(local) = LocalPart::open(path, self.req.len) else { return false };
+        if pos >= local.len {
+            return false;
+        }
+        debug!(path = %path.display(), pos, saved = local.len, "the track's audio is saved now; reading it from disk");
+        let pending = self.pending();
+        pending.body = None;
+        pending.opening = None;
+        self.window.clear();
+        self.window_len = 0;
+        self.net_at = local.len.min(self.req.len);
+        self.local = Some(local);
+        true
+    }
+
     /// Bytes on disk from `pos` on, if `pos` is in them.
     fn local_left(&self, pos: u64) -> Option<u64> {
         let local = self.local.as_ref()?;
@@ -530,6 +556,9 @@ impl AsyncRead for SeekableHttpSource {
                 return Poll::Ready(Ok(()));
             }
             if !this.net_reaches(pos) {
+                if this.adopt_saved(pos) {
+                    continue;
+                }
                 this.ensure_opening(pos);
             }
             if let Err(e) = std::task::ready!(this.poll_opening(cx)) {
@@ -549,6 +578,9 @@ impl AsyncRead for SeekableHttpSource {
             if this.retried {
                 warn!(error = %err, pos, "stream read failed again after reopening it");
                 return Poll::Ready(Err(err));
+            }
+            if this.adopt_saved(pos) {
+                continue;
             }
             let at = this.net_at;
             // Expected now and then (the CDN drops a body read at playback pace); only a second
@@ -591,6 +623,11 @@ impl AsyncSeek for SeekableHttpSource {
             this.seek_to = None;
             return Poll::Ready(Ok(target));
         }
+        if !requested && this.adopt_saved(target) {
+            this.pos = target;
+            this.seek_to = None;
+            return Poll::Ready(Ok(target));
+        }
         // Elsewhere: the seek waits for its range request, so a refused one fails the seek.
         this.seek_to = Some((target, true));
         this.ensure_opening(target);
@@ -619,6 +656,10 @@ impl AsyncMediaSource for SeekableHttpSource {
         if let Some(local) = &self.local {
             let reopened = LocalPart::open(&local.path, local.len).map_err(|e| AudioStreamError::Fail(Box::new(e)))?;
             return Ok(Box::new(SeekableHttpSource::with_local(self.req.clone(), reopened, offset)));
+        }
+        let mut src = SeekableHttpSource::new(self.req.clone(), offset, None);
+        if src.adopt_saved(offset) {
+            return Ok(Box::new(src));
         }
         let body = self
             .req
@@ -934,6 +975,7 @@ impl SeekableHttpRequest {
                 timeouts: Timeouts::default(),
                 opened: Arc::default(),
                 refresh: UrlRefresh::default(),
+                saved: None,
             },
             head: None,
         }
@@ -943,6 +985,12 @@ impl SeekableHttpRequest {
     /// end of the saved audio of a long track).
     pub fn with_refresher(mut self, refresher: Option<Refresher>) -> Self {
         self.req.refresh.refresher = refresher;
+        self
+    }
+
+    /// The file this stream's audio is saved to (it may not exist yet): see `RangeRequest::saved`.
+    pub fn with_saved(mut self, path: Option<PathBuf>) -> Self {
+        self.req.saved = path;
         self
     }
 
@@ -1187,6 +1235,7 @@ mod tests {
                 timeouts: Timeouts::default(),
                 opened: Arc::default(),
                 refresh: UrlRefresh::default(),
+                saved: None,
             },
             0,
             None,
@@ -1227,6 +1276,34 @@ mod tests {
             ranges(&server),
             vec![format!("bytes=0-{last}"), format!("bytes=1000-{last}")]
         );
+    }
+
+    /// A track that started on the network, whose audio got saved meanwhile: when its body breaks
+    /// it goes on from the file instead of a new request, and a far seek stays on the file too.
+    #[tokio::test]
+    async fn a_broken_body_switches_to_the_audio_saved_meanwhile() {
+        const SIZE: usize = 50_000;
+        let (url, server) = start(SIZE).await;
+        *server.stall_after.lock().unwrap() = Some(1_000);
+        let saved = std::env::temp_dir().join(format!("lynx-saved-{}.bin", uuid::Uuid::new_v4()));
+        let mut req = request(&url, SIZE as u64).with_saved(Some(saved.clone()));
+        req.req.timeouts = quick_timeouts();
+        let mut src = req.source().await.unwrap();
+        // The download finishes after playback started.
+        std::fs::write(&saved, &*server.data).unwrap();
+        let mut all = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), src.read_to_end(&mut all))
+            .await
+            .expect("the stall is recovered")
+            .unwrap();
+        assert_eq!(all, *server.data);
+        assert_eq!(ranges(&server), vec![format!("bytes=0-{}", SIZE - 1)], "no request after the break");
+        src.seek(SeekFrom::Start(40_000)).await.unwrap();
+        let mut buf = [0u8; 100];
+        src.read_exact(&mut buf).await.unwrap();
+        assert_eq!(buf, server.data[40_000..40_100]);
+        assert_eq!(ranges(&server).len(), 1);
+        let _ = std::fs::remove_file(saved);
     }
 
     /// The body stalls and the reopened range is refused (403): the read fails within the timeouts,
@@ -1781,7 +1858,7 @@ mod tests {
             stream.is_opus,
             stream.available_at
         );
-        let input = super::super::playback::http_input(http, &stream, None, None);
+        let input = super::super::playback::http_input(http, &stream, None, None, None);
         assert!(matches!(input, Input::Lazy(_)));
 
         let t = Instant::now();
@@ -1916,7 +1993,7 @@ mod tests {
         let mut dead = stream.clone();
         dead.url = format!("http://127.0.0.1:9/videoplayback?{}", reqwest::Url::parse(&stream.url).unwrap().query().unwrap());
         let t = Instant::now();
-        let end = play_to_end(super::super::playback::http_input(http.clone(), &dead, Some(whole.clone()), None)).await;
+        let end = play_to_end(super::super::playback::http_input(http.clone(), &dead, Some(whole.clone()), None, None)).await;
         println!("played from disk to {end:.1}s in {:?}", t.elapsed());
         assert!(end > 200.0);
 
@@ -1956,7 +2033,7 @@ mod tests {
             })
         };
         let t = Instant::now();
-        let end = play_to_end(super::super::playback::http_input(http, &refused, Some(part), Some(refresher))).await;
+        let end = play_to_end(super::super::playback::http_input(http, &refused, Some(part), None, Some(refresher))).await;
         println!(
             "played 1 MiB from disk + the rest by a fresh URL to {end:.1}s in {:?} ({} URL refresh)",
             t.elapsed(),
