@@ -1,5 +1,11 @@
 # Lynx
 
+[![Add to Discord](https://img.shields.io/badge/Add%20to-Discord-5865F2?logo=discord&logoColor=white)](https://discord.com/oauth2/authorize?client_id=881730763907792907&scope=bot%20applications.commands&permissions=3148801)
+[![Build](https://img.shields.io/github/actions/workflow/status/PixlGalaxy/Lynx/docker-publish.yml?branch=main&label=build)](https://github.com/PixlGalaxy/Lynx/actions/workflows/docker-publish.yml)
+[![Version](https://img.shields.io/github/v/tag/PixlGalaxy/Lynx?sort=semver&label=version)](https://github.com/PixlGalaxy/Lynx/tags)
+[![Image](https://img.shields.io/badge/image-ghcr.io%2Fpixlgalaxy%2Flynx-2496ED?logo=docker&logoColor=white)](https://github.com/PixlGalaxy/Lynx/pkgs/container/lynx)
+[![License](https://img.shields.io/badge/license-AGPL--3.0%20%2B%20Commons%20Clause-blue)](LICENSE)
+
 A Discord music bot with a built-in panel that opens as a Discord Activity.
 
 - Play from YouTube, YouTube Music, Spotify and anything yt-dlp supports; each voice channel keeps the audio of its previous, current and next few tracks on disk, so they start at once.
