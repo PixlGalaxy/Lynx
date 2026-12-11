@@ -283,7 +283,7 @@ impl Heads {
         let _permit = self.inner.downloads.acquire().await.map_err(io::Error::other)?;
         let part = PathBuf::from(format!("{}.part", path.display()));
         let started = std::time::Instant::now();
-        let res = tokio::time::timeout(DOWNLOAD_TIMEOUT, download(client, stream, key.len, want, dir, &part, RANGE_PIECE, self.inner.cap.as_ref())).await;
+        let res = tokio::time::timeout(DOWNLOAD_TIMEOUT, download(client, stream, key.len, want, &part, RANGE_PIECE, self.inner.cap.as_ref())).await;
         let res = match res {
             Ok(r) => r,
             Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, format!("download took over {DOWNLOAD_TIMEOUT:?}"))),
@@ -336,18 +336,20 @@ async fn wait_until_available(stream: &StreamInfo) -> io::Result<()> {
     Ok(())
 }
 
-/// `bytes=0-(n-1)` of the stream into `part`, in range requests of at most `piece` bytes.
+/// `bytes=0-(n-1)` of the stream into `part` (its folder made if needed), in range requests of at
+/// most `piece` bytes.
 async fn download(
     client: &Client,
     stream: &StreamInfo,
     total: u64,
     n: u64,
-    dir: &Path,
-    part: &PathBuf,
+    part: &Path,
     piece: u64,
     cap: Option<&SpeedCap>,
 ) -> io::Result<()> {
-    tokio::fs::create_dir_all(dir).await?;
+    if let Some(dir) = part.parent() {
+        tokio::fs::create_dir_all(dir).await?;
+    }
     let mut file = tokio::fs::File::create(part).await?;
     let mut written: u64 = 0;
     while written < n {
@@ -506,7 +508,7 @@ mod tests {
         let s = stream(&url, Some(100_000));
         let dir = tmp();
         let part = dir.join("x.part");
-        download(&Client::new(), &s, SIZE as u64, SIZE as u64, &dir, &part, 700_000, None).await.unwrap();
+        download(&Client::new(), &s, SIZE as u64, SIZE as u64, &part, 700_000, None).await.unwrap();
         assert_eq!(std::fs::read(&part).unwrap(), *server.data);
         assert_eq!(
             *server.ranges.lock().unwrap(),
