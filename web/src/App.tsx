@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useBackground } from './components/BackgroundPicker'
 import { LynxFlight } from './components/LynxFlight'
 import { PipView } from './components/PipView'
+import { isShapeStyle, ShapesLayer } from './components/ShapesLayer'
 import { ReconnectingOverlay } from './components/Reconnecting'
 import { readTab, Shell, type TabId } from './components/Shell'
 import { api, setReauthHandler, setUnauthorizedHandler } from './lib/api'
@@ -44,8 +45,9 @@ function Panel() {
   const background = useBackground()
   return (
     <>
-      {/* The Lynx background needs elements; the other styles are CSS layers of <html>. */}
+      {/* The Lynx and shape backgrounds need elements; the other styles are CSS layers of <html>. */}
       {background.style === 'lynx' && !compact && <LynxFlight />}
+      {isShapeStyle(background.style) && !compact && <ShapesLayer style={background.style} />}
       <div inert={!online}>{compact ? <PipView tab={tab} /> : <Shell tab={tab} onTab={setTab} />}</div>
       {!online && <ReconnectingOverlay compact={compact} />}
     </>

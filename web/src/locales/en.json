@@ -668,7 +668,11 @@
         "grid": "Grid",
         "stars": "Stars",
         "flow": "Flow",
-        "lynx": "Lynx"
+        "lynx": "Lynx",
+        "cubes": "Cubes",
+        "rising": "Rising",
+        "bubbles": "Bubbles",
+        "slide": "Panels"
       },
       "intensity": "Intensity",
       "intensities": {

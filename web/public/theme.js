@@ -27,7 +27,7 @@
     return
   }
   var lists = {
-    style: ['none', 'stripes', 'aurora', 'waves', 'grid', 'stars', 'flow', 'lynx'],
+    style: ['none', 'stripes', 'aurora', 'waves', 'grid', 'stars', 'flow', 'lynx', 'cubes', 'rising', 'bubbles', 'slide'],
     intensity: ['subtle', 'normal', 'bold'],
     motion: ['animated', 'still'],
     cards: ['solid', 'glass'],

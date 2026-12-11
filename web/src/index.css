@@ -1060,6 +1060,153 @@ html {
 }
 
 /*
+ * Element backgrounds after fabriziogamboa.com (ShapesLayer.tsx): cubes (Home), rising squares
+ * (About), bubbles (Social) and sliding panels (Contact, Projects). One fixed layer behind the panel;
+ * `.shapes-mini` draws the same inside a style tile (sizes scaled by --k).
+ */
+.shapes {
+  --k: 1;
+  --rise: -1000px;
+  --float: -150vh;
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: calc(var(--bg-k) * var(--bg-o));
+}
+.shapes-mini {
+  --k: 0.3;
+  --rise: -320px;
+  --float: -260px;
+  position: absolute;
+  opacity: 1;
+}
+.shapes i {
+  position: absolute;
+  display: block;
+}
+
+/* Cubes: a square outline grows 20× while spinning and fading, from 8 points, one every 2 s. */
+[data-shapes='cubes'] i {
+  width: calc(10px * var(--k));
+  height: calc(10px * var(--k));
+  border: 1px solid var(--accent-400);
+  transform-origin: top left;
+  transform: scale(0) rotate(0deg) translate(-50%, -50%);
+  animation:
+    shapes-cube 12s ease-in infinite,
+    shapes-cube-colour 2s ease-in-out infinite alternate;
+}
+[data-shapes='cubes'] i:nth-child(2n) {
+  border-color: var(--accent-600);
+}
+@keyframes shapes-cube {
+  from {
+    transform: scale(0) rotate(0deg) translate(-50%, -50%);
+    opacity: 1;
+  }
+  to {
+    transform: scale(20) rotate(960deg) translate(-50%, -50%);
+    opacity: 0;
+  }
+}
+@keyframes shapes-cube-colour {
+  from {
+    border-color: var(--accent-300);
+  }
+  to {
+    border-color: var(--accent-500);
+    filter: hue-rotate(90deg);
+  }
+}
+
+/* Rising: coloured squares float up from below, spinning, and end as fading circles. */
+[data-shapes='rising'] i {
+  bottom: calc(-150px * var(--k));
+  width: calc(var(--size) * var(--k));
+  height: calc(var(--size) * var(--k));
+  background: color-mix(in srgb, var(--c) 40%, transparent);
+  animation: shapes-rise 65s linear infinite;
+}
+@keyframes shapes-rise {
+  from {
+    transform: translateY(0) rotate(0deg);
+    opacity: 1;
+    border-radius: 0;
+  }
+  to {
+    transform: translateY(var(--rise)) rotate(720deg);
+    opacity: 0;
+    border-radius: 50%;
+  }
+}
+
+/* Bubbles: accent bubbles floating up at their own speeds. */
+[data-shapes='bubbles'] i {
+  bottom: -10%;
+  width: calc((5px + 5vw) * var(--k));
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent-400) 30%, transparent);
+  animation: shapes-float 20s ease-in infinite;
+}
+.shapes-mini[data-shapes='bubbles'] i {
+  width: 18%;
+}
+@keyframes shapes-float {
+  to {
+    transform: translateY(var(--float));
+  }
+}
+
+/* Panels: three diagonal two-tone layers sliding sideways at their own pace. */
+[data-shapes='slide'] i {
+  inset: 0 -50%;
+  /* 0.5 on the site, over a plain page; lower here, behind the panel's cards. */
+  opacity: 0.22;
+  background-image: linear-gradient(-60deg, var(--accent-400) 50%, var(--accent-700) 50%);
+  animation: shapes-slide 16s ease-in-out infinite alternate;
+}
+.dark [data-shapes='slide'] i {
+  background-image: linear-gradient(-60deg, var(--accent-600) 50%, var(--accent-900) 50%);
+}
+@keyframes shapes-slide {
+  from {
+    transform: translateX(-25%);
+  }
+  to {
+    transform: translateX(25%);
+  }
+}
+
+/* Still (and reduced motion): a resting frame of each. */
+:root[data-bg-motion='still'] .shapes:not(.shapes-mini) i {
+  animation: none;
+}
+:root[data-bg-motion='still'] [data-shapes='cubes']:not(.shapes-mini) i {
+  transform: scale(var(--still-s)) rotate(var(--still-r)) translate(-50%, -50%);
+  opacity: 0.6;
+}
+:root[data-bg-motion='still'] [data-shapes='rising']:not(.shapes-mini) i,
+:root[data-bg-motion='still'] [data-shapes='bubbles']:not(.shapes-mini) i {
+  transform: translateY(var(--still-y));
+}
+@media (prefers-reduced-motion: reduce) {
+  .shapes i {
+    animation: none !important;
+  }
+  [data-shapes='cubes'] i {
+    transform: scale(var(--still-s)) rotate(var(--still-r)) translate(-50%, -50%);
+    opacity: 0.6;
+  }
+  [data-shapes='rising'] i,
+  [data-shapes='bubbles'] i {
+    transform: translateY(var(--still-y));
+  }
+}
+
+/*
  * Theme switch over an animated background (appearance.ts `applyTheme`): the colours fade instead of
  * the circular reveal, which would freeze the background under a snapshot of the page.
  */
@@ -1099,4 +1246,12 @@ html {
   background-color: color-mix(in srgb, var(--surface) var(--bg-glass), transparent);
   -webkit-backdrop-filter: blur(12px) saturate(1.2);
   backdrop-filter: blur(12px) saturate(1.2);
+}
+/* Surfaces inside a glass card (queue rows...) let the card's glass through, instead of covering it
+   with their solid colour; controls keep theirs, and so does a row while it is dragged. */
+:root[data-bg][data-cards='glass']
+  :is(main, aside, footer)
+  .bg-surface
+  .bg-surface:not(button, input, select, textarea, [role='radio'], .outline-dashed) {
+  background-color: transparent;
 }

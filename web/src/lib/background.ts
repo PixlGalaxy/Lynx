@@ -2,7 +2,17 @@
 // background.test.ts). The lists match the API's (src/api/me.rs) and public/theme.js; the styles
 // themselves are CSS in index.css, keyed on data attributes of <html>.
 
-export const BG_STYLES = ['none', 'stripes', 'aurora', 'waves', 'grid', 'stars', 'flow', 'lynx'] as const
+export const BG_STYLES = [
+  'none',
+  'stripes',
+  'aurora',
+  'waves',
+  'grid',
+  'stars',
+  'flow',
+  'lynx',
+  'cubes', 'rising', 'bubbles', 'slide',
+] as const
 export const BG_INTENSITIES = ['subtle', 'normal', 'bold'] as const
 export const BG_MOTIONS = ['animated', 'still'] as const
 export const BG_CARDS = ['solid', 'glass'] as const

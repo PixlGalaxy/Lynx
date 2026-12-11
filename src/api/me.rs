@@ -74,7 +74,9 @@ pub const ACCENTS: [&str; 24] = [
 
 /// Panel background styles (web/src/lib/background.ts keeps the same lists; `none` is the plain
 /// default, the same as no background saved).
-pub const BACKGROUND_STYLES: [&str; 8] = ["none", "stripes", "aurora", "waves", "grid", "stars", "flow", "lynx"];
+pub const BACKGROUND_STYLES: [&str; 12] = [
+    "none", "stripes", "aurora", "waves", "grid", "stars", "flow", "lynx", "cubes", "rising", "bubbles", "slide",
+];
 pub const BACKGROUND_INTENSITIES: [&str; 3] = ["subtle", "normal", "bold"];
 pub const BACKGROUND_MOTIONS: [&str; 2] = ["animated", "still"];
 pub const BACKGROUND_CARDS: [&str; 2] = ["solid", "glass"];

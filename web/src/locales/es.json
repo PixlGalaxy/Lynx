@@ -668,7 +668,11 @@
         "grid": "Cuadrícula",
         "stars": "Estrellas",
         "flow": "Flujo",
-        "lynx": "Lynx"
+        "lynx": "Lynx",
+        "cubes": "Cubos",
+        "rising": "Ascenso",
+        "bubbles": "Burbujas",
+        "slide": "Paneles"
       },
       "intensity": "Intensidad",
       "intensities": {

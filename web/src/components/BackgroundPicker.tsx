@@ -13,6 +13,7 @@ import {
 } from '../lib/background'
 import { cx } from '../lib/format'
 import { LynxFlight } from './LynxFlight'
+import { isShapeStyle, ShapesLayer } from './ShapesLayer'
 import { IconButton, Segmented } from './ui'
 
 /** Current background choice, re-rendering when it changes. */
@@ -44,6 +45,7 @@ function Swatch({ style, className }: { style: BgStyle; className?: string }) {
   return (
     <span aria-hidden className={cx('lynx-bg block', className)} data-bg={style}>
       {style === 'lynx' && <LynxFlight mini />}
+      {isShapeStyle(style) && <ShapesLayer style={style} mini />}
     </span>
   )
 }
