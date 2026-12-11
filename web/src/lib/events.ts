@@ -29,6 +29,11 @@ export function showInQueue(listUrl: string) {
   pendingShow = listUrl
   window.dispatchEvent(new Event(SHOW_IN_QUEUE))
 }
+/** Open the Queue tab (from the "N more tracks" line of the up next panel). */
+export function openQueue() {
+  pendingShow = null
+  window.dispatchEvent(new Event(SHOW_IN_QUEUE))
+}
 export function onShowInQueue(fn: () => void): () => void {
   window.addEventListener(SHOW_IN_QUEUE, fn)
   return () => window.removeEventListener(SHOW_IN_QUEUE, fn)

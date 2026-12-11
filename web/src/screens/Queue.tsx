@@ -19,7 +19,7 @@ import { QueueSourcesCard, SourceDot } from '../components/ListSource'
 import { AiTag, TrackReasonLine } from '../components/TrackBits'
 import { Artwork, Card, ConfirmButton, Empty, IconButton, PageSpinner, Spinner } from '../components/ui'
 import { api } from '../lib/api'
-import { onShowInQueue, takeShowInQueue } from '../lib/events'
+import { onShowInQueue, openQueue, takeShowInQueue } from '../lib/events'
 import { cx, fmtTime } from '../lib/format'
 import { useLynx } from '../lib/lynx'
 import type { Track } from '../lib/types'
@@ -177,9 +177,13 @@ function UpcomingList({ limit }: { limit?: number }) {
         </ul>
       </SortableContext>
       {limit && upcoming.length > limit && (
-        <p className="border-t border-line px-4 py-2.5 text-center text-xs text-muted">
+        <button
+          type="button"
+          onClick={openQueue}
+          className="block w-full border-t border-line px-4 py-2.5 text-center text-xs text-muted transition-colors hover:bg-surface-2/60 hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-500"
+        >
           {t('queue.more', { count: upcoming.length - limit })}
-        </p>
+        </button>
       )}
     </DndContext>
   )
