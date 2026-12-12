@@ -1,5 +1,6 @@
 import { ExternalLink, ListPlus } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { api } from '../lib/api'
 import { openExternal } from '../lib/discord'
@@ -30,8 +31,9 @@ export const menuItemCls =
 
 /**
  * A small menu below (or above, near the bottom) an anchor element. `position: fixed`, so cards
- * with `overflow-hidden` don't clip it (render it outside transformed elements). Closes on outside click, Escape (focus goes back to the
- * anchor), scroll and resize.
+ * with `overflow-hidden` don't clip it, and rendered in <body> (a portal): inside a card with a
+ * backdrop filter (glass cards) or a transform, `fixed` would place it relative to that card instead
+ * of the viewport. Closes on outside click, Escape (focus goes back to the anchor), scroll and resize.
  */
 export function FloatingMenu({
   anchor,
@@ -85,7 +87,7 @@ export function FloatingMenu({
     }
   }, [anchor])
 
-  return (
+  return createPortal(
     <div
       ref={menu}
       role="menu"
@@ -94,7 +96,8 @@ export function FloatingMenu({
       className="fixed z-50 animate-[pop-in_.12s_ease-out] rounded-xl border border-line bg-surface p-1 shadow-xl"
     >
       {children}
-    </div>
+    </div>,
+    document.body,
   )
 }
 
