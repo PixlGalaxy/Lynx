@@ -49,6 +49,8 @@ pub use ytdlp::StreamInfo;
 pub const USER_AGENT: &str = "Lynx (https://github.com/pixlgalaxy)";
 /// Default cap for playlists, albums and yt-dlp sets.
 pub const DEFAULT_LIST_LIMIT: usize = 1000;
+/// A stream URL refused within this long of being resolved is bad for that video (not stale).
+const FRESH_REFUSAL: std::time::Duration = std::time::Duration::from_secs(90);
 const SEARCH_CACHE_NS: &str = "search";
 /// Parallel YouTube Music counterpart lookups (InnerTube is cheap, but be polite).
 const MUSIC_LOOKUPS: usize = 4;
@@ -715,9 +717,14 @@ impl Sources {
     /// A new stream URL for video `id` (never the cached one): what a playing track switches to
     /// when YouTube stops accepting its URL.
     pub async fn fresh_stream(&self, id: &str, owner: &ProcOwner) -> SourceResult<StreamInfo> {
-        // The URL went stale (YouTube refuses an old one), not bad: the fast player client is
-        // fine for the new one (the slower default clients hold the URL back for seconds).
-        self.inner.ytdlp.forget(id);
+        // An old URL went stale (YouTube refuses one a few minutes old): the fast player client is
+        // fine for the new one (the default clients hold the URL back for seconds). A URL refused
+        // right after it was resolved is bad for that video: the default clients then.
+        if self.inner.ytdlp.resolved_within(id, FRESH_REFUSAL) {
+            self.inner.ytdlp.invalidate(id);
+        } else {
+            self.inner.ytdlp.forget(id);
+        }
         self.youtube_stream(id, owner).await.map(|(s, _)| s)
     }
 
@@ -907,7 +914,7 @@ fn needs_music_meta(track: &TrackInfo) -> bool {
 
 /// A stream read only from its saved file (`player::heads`): the URL carries just what the player
 /// needs to open it (whole length and format) and never reaches the network.
-fn local_stream(key: &crate::player::heads::HeadKey, duration_ms: Option<u64>) -> StreamInfo {
+pub(crate) fn local_stream(key: &crate::player::heads::HeadKey, duration_ms: Option<u64>) -> StreamInfo {
     let opus = matches!(key.format.as_str(), "249" | "250" | "251");
     StreamInfo {
         url: format!("lynx-local://audio/?clen={}&itag={}", key.len, key.format),

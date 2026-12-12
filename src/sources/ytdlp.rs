@@ -447,6 +447,12 @@ impl Ytdlp {
         cache.insert(key.to_owned(), (at, info));
     }
 
+    /// Whether `key`'s URL was resolved less than `within` ago (a refusal of such a fresh URL means
+    /// the client's URL is bad for that video, not that it aged).
+    pub fn resolved_within(&self, key: &str, within: std::time::Duration) -> bool {
+        self.inner.cache.lock().unwrap().get(key).is_some_and(|(at, _)| at.elapsed() < within)
+    }
+
     /// Forget the cached URL of `key` only (it went stale): the next resolve uses the usual
     /// clients, unlike [`Self::invalidate`].
     pub fn forget(&self, key: &str) {
@@ -1255,6 +1261,8 @@ echo '{{"id":"x","url":"https://x.invalid/videoplayback?expire=4102444800&itag=2
         y.store_at("new", info.clone(), Instant::now() - Duration::from_secs(60));
         assert!(y.cached("old").is_none(), "older than STREAM_FRESH_FOR");
         assert!(y.cached("new").is_some());
+        assert!(y.resolved_within("new", Duration::from_secs(90)), "just resolved: a refusal means a bad URL");
+        assert!(!y.resolved_within("old", Duration::from_secs(90)), "an old one is just stale");
         y.forget("new");
         assert!(y.cached("new").is_none());
         assert!(!y.inner.default_client_keys.lock().unwrap().contains("new"), "forget keeps the fast client");

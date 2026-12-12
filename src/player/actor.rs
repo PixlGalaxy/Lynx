@@ -229,6 +229,25 @@ struct JamLink {
     has_humans: bool,
 }
 
+/// A prefetched track whose URL YouTube refused right away: resolve it through the other player
+/// clients and save its audio whole from that URL (any encode: `start_input` finds it by video).
+/// Returns the bytes saved.
+async fn save_through_other_client(
+    sources: &crate::sources::Sources,
+    heads: &heads::Heads,
+    client: &reqwest::Client,
+    id: &str,
+    owner: &crate::procs::ProcOwner,
+    dir: &std::path::Path,
+) -> Result<u64, String> {
+    let stream = sources.fresh_stream(id, owner).await.map_err(|e| e.to_string())?;
+    let key = HeadKey::of(id, &stream).ok_or("the other client gave no direct stream")?;
+    match heads.fetch(client, &stream, &key, dir).await.map_err(|e| e.to_string())? {
+        Fetched::Downloaded(h) | Fetched::Existing(h) => Ok(h.len),
+        Fetched::Busy => Err("already downloading".into()),
+    }
+}
+
 /// Room under `STREAM_CACHE_MAX_MB` for `bytes` more of saved audio.
 async fn has_room(dirs: &crate::procs::StreamDirs, bytes: u64) -> bool {
     dirs.usage().await.saturating_add(bytes) <= dirs.max_bytes()
@@ -1315,15 +1334,27 @@ impl Player {
             .map_err(|e| e.to_string())?;
             (input, HeadFrom::Pipe)
         } else {
-            let key = HeadKey::of(played_id(playable), &playable.stream);
-            let head = match &key {
+            let mut key = HeadKey::of(played_id(playable), &playable.stream);
+            let mut head = match &key {
                 Some(key) => heads::lookup(&self.audio_dir(), key).await,
                 None => None,
             };
+            // Saved whole in another encode (its prepared URL was refused and another client's
+            // was saved instead): play that file, no URL needed.
+            let mut local = None;
+            if head.is_none() && playable.played_youtube_id.is_some() {
+                if let Some((k, file)) = heads::find_full(&self.audio_dir(), played_id(playable)).await {
+                    debug!(guild = self.guild_id, track = %k.id, "track plays from audio saved in another format");
+                    local = Some(crate::sources::local_stream(&k, playable.stream.duration_ms));
+                    key = Some(k);
+                    head = Some(file);
+                }
+            }
+            let stream = local.as_ref().unwrap_or(&playable.stream);
             let from = if head.is_some() { HeadFrom::Disk } else { HeadFrom::Net };
             let saved = key.map(|k| self.audio_dir().join(k.file_name()));
             let refresher = self.url_refresher(entry, playable);
-            (http_input(self.deps.http.clone(), &playable.stream, head, saved, refresher), from)
+            (http_input(self.deps.http.clone(), stream, head, saved, refresher), from)
         };
         let call = self.call.clone();
         let handle = match tokio::time::timeout(VOICE_TIMEOUT, call.lock()).await {
@@ -2736,6 +2767,15 @@ impl Player {
                         Ok(Fetched::Downloaded(h)) => debug!(guild, %uid, bytes = h.len, "prefetch: audio saved"),
                         Ok(Fetched::Existing(_)) => debug!(guild, %uid, "prefetch: audio already on disk"),
                         Ok(Fetched::Busy) => debug!(guild, %uid, "prefetch: audio already downloading"),
+                        // YouTube refused the URL just resolved: the fast client's URLs are bad for
+                        // this video. Get one from the other clients now, in the background, so the
+                        // track still starts from disk instead of waiting for it then.
+                        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                            match save_through_other_client(&sources, &heads, &client, &key.id, &owner, &dir).await {
+                                Ok(bytes) => debug!(guild, %uid, bytes, "prefetch: URL refused; audio saved through another client"),
+                                Err(e2) => debug!(guild, %uid, error = %e, retry = %e2, "prefetch: saving the audio failed; the track will stream"),
+                            }
+                        }
                         Err(e) => debug!(guild, %uid, error = %e, "prefetch: saving the audio failed; the track will stream"),
                     }
                 }
