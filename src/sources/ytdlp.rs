@@ -62,6 +62,10 @@ const DEFAULT_CLIENT_KEYS_MAX: usize = 2048;
 pub const DEFAULT_PLAYER_CLIENT: &str = "visionos";
 /// A cached URL is reused only if it stays valid at least this long (covers a long song).
 pub const STREAM_MIN_REMAINING: i64 = 30 * 60;
+/// A cached stream URL older than this is resolved again before use: YouTube keeps a URL valid
+/// for hours on paper, but refuses new range requests on one a few minutes old (measured: fine
+/// after 2m43s, refused after 8 min). Prefetched tracks play from their saved audio meanwhile.
+pub const STREAM_FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(4 * 60);
 /// Assumed lifetime of URLs without an `expire` parameter.
 const DEFAULT_URL_TTL: i64 = 60 * 60;
 pub const UPDATE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -127,7 +131,8 @@ struct Inner {
     /// `youtube:player_client=` tried first for stream resolves; when it fails the resolve is
     /// repeated with yt-dlp's default clients. `None`: always yt-dlp's default.
     player_client: Option<String>,
-    cache: Mutex<HashMap<String, StreamInfo>>,
+    /// Resolved stream URLs, with when they were resolved.
+    cache: Mutex<HashMap<String, (std::time::Instant, StreamInfo)>>,
     /// One yt-dlp resolve per cache key at a time: concurrent resolves of the same video (two
     /// jam channels, a warm-up and the player) wait for the first and take its cached result.
     inflight: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -413,26 +418,39 @@ impl Ytdlp {
         parse_stream(&v, now_secs()).ok_or_else(|| SourceError::Unavailable("No audio stream".into()))
     }
 
+    /// A cached URL still fresh enough to use (see [`STREAM_FRESH_FOR`]).
     fn cached(&self, key: &str) -> Option<StreamInfo> {
         let cache = self.inner.cache.lock().unwrap();
-        cache.get(key).filter(|s| s.expires_at - now_secs() > STREAM_MIN_REMAINING).cloned()
+        cache
+            .get(key)
+            .filter(|(at, s)| at.elapsed() < STREAM_FRESH_FOR && s.expires_at - now_secs() > STREAM_MIN_REMAINING)
+            .map(|(_, s)| s.clone())
     }
 
     fn store(&self, key: &str, info: StreamInfo) {
+        self.store_at(key, info, std::time::Instant::now());
+    }
+
+    fn store_at(&self, key: &str, info: StreamInfo, at: std::time::Instant) {
         let mut cache = self.inner.cache.lock().unwrap();
         if cache.len() >= STREAM_CACHE_MAX {
-            let now = now_secs();
-            cache.retain(|_, s| s.expires_at - now > STREAM_MIN_REMAINING);
+            cache.retain(|_, (at, _)| at.elapsed() < STREAM_FRESH_FOR);
             if cache.len() >= STREAM_CACHE_MAX {
-                // Still full: drop the entries closest to expiry.
-                let mut by_exp: Vec<(String, i64)> = cache.iter().map(|(k, s)| (k.clone(), s.expires_at)).collect();
-                by_exp.sort_by_key(|(_, e)| *e);
-                for (k, _) in by_exp.into_iter().take(STREAM_CACHE_MAX / 4) {
+                // Still full: drop the oldest entries.
+                let mut by_age: Vec<(String, std::time::Instant)> = cache.iter().map(|(k, (at, _))| (k.clone(), *at)).collect();
+                by_age.sort_by_key(|(_, at)| *at);
+                for (k, _) in by_age.into_iter().take(STREAM_CACHE_MAX / 4) {
                     cache.remove(&k);
                 }
             }
         }
-        cache.insert(key.to_owned(), info);
+        cache.insert(key.to_owned(), (at, info));
+    }
+
+    /// Forget the cached URL of `key` only (it went stale): the next resolve uses the usual
+    /// clients, unlike [`Self::invalidate`].
+    pub fn forget(&self, key: &str) {
+        self.inner.cache.lock().unwrap().remove(key);
     }
 
     /// Forget the cached URL of `key` (refused, or the track failed). Its next resolve skips the
@@ -1213,5 +1231,35 @@ echo '{{"id":"x","url":"https://x.invalid/videoplayback?expire=4102444800&itag=2
         assert_eq!(std::fs::read_dir(root.join("bin")).unwrap().count(), 1);
         assert!(y.update().await.unwrap().is_none(), "second update must be a no-op");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A cached URL is used only while fresh (YouTube refuses an old one); `forget` drops it
+    /// without sending the next resolve to the slow default clients.
+    #[test]
+    fn stale_urls_are_not_reused() {
+        use std::time::{Duration, Instant};
+        let root = std::env::temp_dir().join(format!("lynx-fresh-{}", uuid::Uuid::new_v4()));
+        let y = Ytdlp::new(
+            root.join("bin"),
+            ProcessRegistry::new(),
+            StreamDirs::new(root.join("streams"), 100),
+            reqwest::Client::new(),
+            1,
+            None,
+        )
+        .with_player_client(Some("visionos".into()));
+        let v = serde_json::json!({"id":"x","url":"https://x.invalid/videoplayback?expire=4102444800&itag=251",
+            "acodec":"opus","ext":"webm","format_id":"251","protocol":"https","duration":200.0});
+        let info = parse_stream(&v, now_secs()).unwrap();
+        y.store_at("old", info.clone(), Instant::now() - Duration::from_secs(5 * 60));
+        y.store_at("new", info.clone(), Instant::now() - Duration::from_secs(60));
+        assert!(y.cached("old").is_none(), "older than STREAM_FRESH_FOR");
+        assert!(y.cached("new").is_some());
+        y.forget("new");
+        assert!(y.cached("new").is_none());
+        assert!(!y.inner.default_client_keys.lock().unwrap().contains("new"), "forget keeps the fast client");
+        y.store("bad", info);
+        y.invalidate("bad");
+        assert!(y.inner.default_client_keys.lock().unwrap().contains("bad"), "invalidate still switches clients");
     }
 }
