@@ -147,10 +147,19 @@ impl StreamDirs {
     }
 }
 
+/// Remove a dir and everything in it. A download finishing meanwhile can add a file after the
+/// listing ("Directory not empty"): tried again a moment later, a few times.
 async fn remove(path: &Path) {
-    if let Err(e) = tokio::fs::remove_dir_all(path).await {
-        if e.kind() != std::io::ErrorKind::NotFound {
-            tracing::warn!(path = %path.display(), error = %e, "failed to remove stream dir");
+    const TRIES: u32 = 3;
+    for attempt in 1..=TRIES {
+        match tokio::fs::remove_dir_all(path).await {
+            Ok(()) => return,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) if attempt < TRIES => {
+                tracing::debug!(path = %path.display(), error = %e, attempt, "stream dir not removed yet; trying again");
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            Err(e) => tracing::warn!(path = %path.display(), error = %e, "failed to remove stream dir"),
         }
     }
 }

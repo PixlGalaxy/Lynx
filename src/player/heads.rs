@@ -138,6 +138,33 @@ pub async fn lookup(dir: &Path, key: &HeadKey) -> Option<HeadFile> {
     }
 }
 
+/// Take the saved audio of another channel (a jam's host) into `dir`, so a channel joining in the
+/// middle of a track starts it, and the next ones, from disk. Hard links (same disk, no extra
+/// space), else copies; files already there and partial downloads are skipped. Returns how many
+/// files were added.
+pub async fn adopt_from(from: &Path, dir: &Path) -> usize {
+    let Ok(mut entries) = tokio::fs::read_dir(from).await else { return 0 };
+    if tokio::fs::create_dir_all(dir).await.is_err() {
+        return 0;
+    }
+    let mut added = 0;
+    while let Ok(Some(e)) = entries.next_entry().await {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if HeadKey::parse(name).is_none() {
+            continue; // `.part` files and anything else
+        }
+        let target = dir.join(name);
+        if tokio::fs::metadata(&target).await.is_ok() {
+            continue;
+        }
+        let ok = tokio::fs::hard_link(e.path(), &target).await.is_ok()
+            || tokio::fs::copy(e.path(), &target).await.is_ok();
+        added += usize::from(ok);
+    }
+    added
+}
+
 /// A whole saved stream of video `id` in `dir` (any format), with its key: the track plays from
 /// it without asking for a stream URL.
 pub async fn find_full(dir: &Path, id: &str) -> Option<(HeadKey, HeadFile)> {
@@ -511,6 +538,27 @@ mod tests {
             vec!["bytes=0-699999", "bytes=700000-1399999", "bytes=1400000-1999999"]
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A channel joining a jam takes the host's saved audio (not its partial downloads), keeping
+    /// what it has already.
+    #[tokio::test]
+    async fn a_jam_member_adopts_the_hosts_saved_audio() {
+        let (host, member) = (tmp(), tmp());
+        std::fs::create_dir_all(&host).unwrap();
+        let key = |id: &str| HeadKey { id: id.into(), format: "251".into(), len: 3 };
+        std::fs::write(host.join(key("a").file_name()), b"abc").unwrap();
+        std::fs::write(host.join(key("b").file_name()), b"abc").unwrap();
+        std::fs::write(host.join(format!("{}.part", key("c").file_name())), b"a").unwrap();
+        std::fs::create_dir_all(&member).unwrap();
+        std::fs::write(member.join(key("b").file_name()), b"xyz").unwrap();
+        assert_eq!(adopt_from(&host, &member).await, 1);
+        assert!(find_full(&member, "a").await.is_some());
+        assert_eq!(std::fs::read(member.join(key("b").file_name())).unwrap(), b"xyz", "kept its own");
+        assert!(find_full(&member, "c").await.is_none(), "partial downloads are not taken");
+        assert_eq!(adopt_from(&tmp(), &member).await, 0, "a host with nothing saved");
+        let _ = std::fs::remove_dir_all(host);
+        let _ = std::fs::remove_dir_all(member);
     }
 
     /// A long track keeps only its first twenty minutes, and is not "whole".

@@ -2373,6 +2373,13 @@ impl Player {
         });
         // The own queue as it was (later writes keep it while the jam lasts).
         self.persist(true);
+        // The host's saved audio: the track playing now (joined in its middle) and the next ones
+        // start from disk instead of asking YouTube.
+        let host_dir = self.deps.sources.stream_dirs().audio_path(view.host.guild_id, view.host.voice_channel_id);
+        let taken = heads::adopt_from(&host_dir, &self.audio_dir()).await;
+        if taken > 0 {
+            debug!(guild = self.guild_id, channel = self.voice_channel_id, files = taken, "jam: took the host's saved audio");
+        }
         self.apply_jam_view(&view).await;
         let host = view.host_member().map(|m| m.name.clone()).unwrap_or_default();
         self.messenger.notice(OwnedNotice::JamEntered { host });
