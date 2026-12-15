@@ -7,6 +7,7 @@ test('paths map to sections', () => {
   assert.deepEqual(sectionFrom('/system/logs', ''), { section: 'logs', canonical: true })
   assert.deepEqual(sectionFrom('/system/tokens/', ''), { section: 'tokens', canonical: true })
   assert.deepEqual(sectionFrom('/activity', ''), { section: 'activity', canonical: true })
+  assert.deepEqual(sectionFrom('/system/status-page', ''), { section: 'statusPage', canonical: true })
   for (const [s, p] of Object.entries(PATHS)) assert.equal(sectionFrom(p, '').section, s)
 })
 

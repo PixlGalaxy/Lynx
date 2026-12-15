@@ -1,4 +1,4 @@
-import { Activity, Gauge, KeyRound, Languages, LogOut, Megaphone, Menu, Moon, ScrollText, SlidersHorizontal, Sun, X } from 'lucide-react'
+import { Activity, Gauge, KeyRound, Languages, LogOut, Megaphone, Menu, Moon, RadioTower, ScrollText, SlidersHorizontal, Sun, X } from 'lucide-react'
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LynxMark } from './components/Logo'
@@ -11,6 +11,7 @@ import { ActivityPage } from './pages/Activity'
 import { LogsPage } from './pages/Logs'
 import { NoticesPage } from './pages/Notices'
 import { OverviewPage } from './pages/Overview'
+import { StatusPagePage } from './pages/StatusPage'
 import { TokensPage } from './pages/Tokens'
 import { TweaksPage } from './pages/Tweaks'
 
@@ -21,6 +22,7 @@ const SECTIONS: Array<{ id: Section; icon: ReactNode; system?: true }> = [
   { id: 'tweaks', icon: <SlidersHorizontal size={16} /> },
   { id: 'logs', icon: <ScrollText size={16} />, system: true },
   { id: 'tokens', icon: <KeyRound size={16} />, system: true },
+  { id: 'statusPage', icon: <RadioTower size={16} />, system: true },
 ]
 const THEME_KEY = 'lynx-admin:theme'
 
@@ -297,6 +299,7 @@ export default function AdminApp() {
           {section === 'notices' && <NoticesPage />}
           {section === 'tweaks' && <TweaksPage />}
           {section === 'tokens' && <TokensPage />}
+          {section === 'statusPage' && <StatusPagePage />}
         </main>
       </div>
     </div>

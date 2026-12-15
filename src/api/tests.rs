@@ -254,6 +254,7 @@ async fn harness_opts(
         updates: Default::default(),
         limits: Default::default(),
         lifetime: None,
+        status_page: crate::statuspage::StatusPage::with_base(&std::env::temp_dir(), "http://127.0.0.1:9"),
         shutdown: CancellationToken::new(),
     };
     let fake = Arc::new(Fake::default());
@@ -1986,6 +1987,28 @@ async fn health_status_and_bot_routes() {
     let (s, v) = fresh(&h, "/health").await;
     assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(v["services"]["database"]["ok"], false);
+}
+
+#[tokio::test]
+async fn health_core_is_the_process_and_database_only() {
+    // No bot connected at all: core still answers 200 (it never looks at the gateways).
+    let h = health_harness(2, NO_GRACE).await;
+    let (s, v) = h.call("GET", "/health/core", None, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "ok");
+    assert_eq!(v["database"]["ok"], true);
+    assert!(v["database"]["latencyMs"].is_u64());
+    assert!(v["checkedAt"].as_str().unwrap().ends_with('Z'));
+    let req = Request::builder().uri("/health/core").body(Body::empty()).unwrap();
+    let res = h.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.headers()["cache-control"], "no-store");
+    // Database gone: 503 (once the cached answer is older than its TTL).
+    h.state.app.store.close().await;
+    h.state.health_core.invalidate().await;
+    let (s, v) = h.call("GET", "/health/core", None, None).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(v["status"], "down");
+    assert_eq!(v["database"], json!({ "ok": false, "latencyMs": null }));
 }
 
 #[tokio::test]

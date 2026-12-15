@@ -15,7 +15,8 @@
     "tweaks": "Tweaks",
     "activity": "Activity",
     "logs": "Logs",
-    "tokens": "Tokens"
+    "tokens": "Tokens",
+    "statusPage": "Status page"
   },
   "errors": {
     "generic": "Something went wrong. Please try again.",
@@ -27,7 +28,9 @@
     "busy": "Lynx did not answer in time. Try again.",
     "too_many_streams": "Too many log viewers are open. Close one and try again.",
     "too_many_tokens": "There are already 20 tokens. Revoke one first.",
-    "not_found": "That was not found."
+    "not_found": "That was not found.",
+    "token_missing": "Enter a Better Stack API token first.",
+    "job_running": "A setup is already running. Wait for it to finish."
   },
   "off": {
     "title": "The admin panel is not available",
@@ -324,5 +327,67 @@
     "revokeQuestion": "Revoke it? It stops working at once.",
     "cancel": "Cancel",
     "full": "You have {{max}} tokens, the most allowed. Revoke one to make another."
+  },
+  "statusPage": {
+    "intro": "Show Lynx on your Better Stack status page: a section \"Lynx Discord Bot\" with Web Panel, Lynx Core, Lynx Main and one Node per voice bot. Better Stack monitors check Lynx from outside every 3 minutes and turn an entry red when it is down; Lynx itself marks an entry yellow (degraded) with a status report when something has been wrong for 2 minutes, and resolves it after 2 minutes back to normal. Nothing is sent to Better Stack until you set it up here.",
+    "tokenTitle": "Better Stack API token",
+    "tokenLabel": "API token",
+    "tokenHint": "Better Stack → Settings → API tokens (a Team API token for Uptime). It is checked, stored encrypted and never shown again.",
+    "tokenSave": "Save token",
+    "tokenSet": "Configured, ends in",
+    "tokenReplace": "Replace",
+    "tokenRemove": "Remove",
+    "tokenRemoveQuestion": "Remove the token? Lynx stops posting reports; what it made in Better Stack stays.",
+    "tokenReenter": "The saved token can no longer be read (its key file in the app data folder is missing or changed). Enter the token again.",
+    "cancel": "Cancel",
+    "setupTitle": "Status page",
+    "needToken": "Save an API token first.",
+    "pageLabel": "Status page",
+    "pagePlaceholder": "Pick a status page",
+    "pagesLoading": "Loading your status pages...",
+    "emailLabel": "Email me when a monitor goes down",
+    "emailHint": "Better Stack's own email alert on each monitor. Applied on the next Set up / Sync.",
+    "setUp": "Set up",
+    "sync": "Sync",
+    "syncNeeded": "Something changed (address, status page or number of voice bots). Sync to update Better Stack.",
+    "remove": "Remove from Better Stack",
+    "removeQuestion": "Delete the monitors, the section and its entries Lynx made?",
+    "syncing": "Setting up in Better Stack...",
+    "removing": "Removing from Better Stack...",
+    "jobFailed": "It did not work, and nothing was left half made: {{message}}",
+    "apiSaid": "Better Stack said: {{message}}",
+    "syncedAt": "Last synced {{when}}",
+    "liveTitle": "Live state",
+    "liveHint": "State on the status page as Better Stack last reported it (red comes from its monitors), whether Lynx has a degraded report open, and what Lynx sees right now. A report opens after 2 minutes of trouble.",
+    "remoteAt": "updated {{when}}",
+    "colComponent": "Component",
+    "colState": "On the page",
+    "colReport": "Lynx report",
+    "colLynx": "Lynx sees",
+    "reportOpen": "Open (degraded)",
+    "reportNone": "—",
+    "healthy": "Working normally",
+    "pending": "Applied on the next sync",
+    "stale": "Voice bot removed: deleted on the next sync",
+    "state": {
+      "operational": "Operational",
+      "degraded": "Degraded",
+      "downtime": "Down",
+      "maintenance": "Maintenance",
+      "unknown": "Unknown",
+      "notSetUp": "Not set up"
+    },
+    "reason": {
+      "ytdlp": "yt-dlp is missing or not working",
+      "dbSlow": "The database is slow (over 1 s)",
+      "ollama": "Ollama is not answering (radio unavailable)",
+      "slowGateway": "Discord gateway ping over 1000 ms",
+      "shardDown": "A shard has been down for over 30 s",
+      "reconnects": "Reconnected to Discord 3 or more times in 10 minutes",
+      "liveUpdates": "The panel's live connection failed through the public address",
+      "other": "Something else is wrong"
+    },
+    "syncDone": "Better Stack is up to date.",
+    "removeDone": "Everything Lynx made was removed from Better Stack."
   }
 }

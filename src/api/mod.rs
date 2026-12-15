@@ -2,7 +2,8 @@
 //!
 //! nginx serves the built panel at `/` and proxies `/backend/*` here with the prefix stripped, so
 //! this router only defines `/api/...`, `/ws`, `/cdn/...`, `/img` and `/healthz` (plan/api.md).
-//! `/health` (public report for uptime monitors) is also proxied at the domain root.
+//! `/health`, `/health/core` and `/health/bots/N` (public reports for uptime monitors) are also
+//! proxied at the domain root.
 
 mod ai;
 mod auth;
@@ -115,6 +116,8 @@ pub struct Inner {
     pub search_refused_logged: AtomicBool,
     /// Last `/health` report (see `health::CACHE_TTL`).
     pub health: health::HealthCache<health::HealthReport>,
+    /// Last `/health/core` report (same TTL).
+    pub health_core: health::HealthCache<health::CoreReport>,
     pub health_limits: health::Limits,
     /// Who drags the progress bar, per player channel / jam.
     pub seek_holds: seek_hold::SeekHolds,
@@ -159,6 +162,7 @@ impl ApiState {
             media,
             search_refused_logged: AtomicBool::new(false),
             health: health::HealthCache::new(health::CACHE_TTL),
+            health_core: health::HealthCache::new(health::CACHE_TTL),
             health_limits: opts.health_limits,
             seek_holds: seek_hold::SeekHolds::new(opts.seek_hold_max, seek_hold::REACQUIRE_COOLDOWN),
         })))
@@ -183,6 +187,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/health", get(health::health))
         .route("/health/", get(health::health))
+        .route("/health/core", get(health::core))
         .route("/health/bots/{index}", get(health::bot))
         .route("/api/public", get(auth::public))
         .route("/api/notices", get(notices::list))

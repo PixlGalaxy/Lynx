@@ -22,6 +22,7 @@ mod logfiles;
 mod logs;
 mod routes;
 mod snapshot;
+mod statuspage;
 #[cfg(test)]
 mod tests;
 mod tokens;
@@ -250,6 +251,15 @@ pub fn router(state: AdminState, web_dir: Option<PathBuf>) -> Router {
         .route("/api/actions/clear-lookup-cache", post(routes::clear_lookup_cache))
         .route("/api/tokens", get(tokens::list).post(tokens::create))
         .route("/api/tokens/{id}", axum::routing::delete(tokens::revoke))
+        .route("/api/status-page", get(statuspage::get_state))
+        .route("/api/status-page/pages", get(statuspage::pages))
+        .route(
+            "/api/status-page/token",
+            put(statuspage::put_token).delete(statuspage::delete_token),
+        )
+        .route("/api/status-page/settings", put(statuspage::put_settings))
+        .route("/api/status-page/sync", post(statuspage::sync))
+        .route("/api/status-page/remove", post(statuspage::remove))
         .route("/api/{*rest}", any(|| async { not_found() }))
         .route("/api", any(|| async { not_found() }))
         .layer(middleware::from_fn(no_store));

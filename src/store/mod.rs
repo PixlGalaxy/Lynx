@@ -19,6 +19,7 @@ mod playlists;
 mod prefs;
 mod sessions;
 mod settings;
+mod status_page;
 mod taste;
 
 // Re-exports for callers outside the store (unused until those subsystems land).
@@ -48,6 +49,8 @@ pub use prefs::*;
 pub use sessions::*;
 #[allow(unused_imports)]
 pub use settings::*;
+#[allow(unused_imports)]
+pub use status_page::*;
 #[allow(unused_imports)]
 pub use taste::*;
 

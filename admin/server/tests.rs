@@ -32,7 +32,7 @@ const PASSWORD: &str = "correct horse battery staple";
 
 async fn app_state() -> AppState {
     let dir = std::env::temp_dir().join(format!("lynx-admin-test-{}", uuid::Uuid::new_v4()));
-    let config = Arc::new(crate::ai::test_util::config(dir));
+    let config = Arc::new(crate::ai::test_util::config(dir.clone()));
     let store = Store::open_in_memory().await.unwrap();
     let i18n = Arc::new(I18n::load("en").unwrap());
     let procs = ProcessRegistry::new();
@@ -76,6 +76,7 @@ async fn app_state() -> AppState {
         updates: Default::default(),
         limits: Default::default(),
         lifetime: Some(Arc::new(crate::lifetime::Lifetime::open_in_memory().await.unwrap())),
+        status_page: crate::statuspage::StatusPage::with_base(&dir, "http://127.0.0.1:9"),
         shutdown: CancellationToken::new(),
     }
 }
@@ -1032,4 +1033,88 @@ async fn lifetime_stats_count_what_is_not_saved_yet() {
     assert!(r.body["totals"]["tracksSkipped"].as_u64().unwrap() >= 1);
     let r = h.send("GET", "/api/activity/lifetime", None, None, &[]).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn status_page_needs_a_signed_in_admin_and_never_returns_the_token() {
+    let h = harness().await;
+    let admin = h.login().await;
+    let r = h.send("POST", "/api/tokens", Some(&admin), Some(json!({ "name": "reader" })), &[]).await;
+    let token = r.body["token"].as_str().unwrap().to_owned();
+    let auth = format!("Bearer {token}");
+
+    // A read-only API token can neither read this section nor change it.
+    let routes: [(&str, &str, Option<Value>); 7] = [
+        ("GET", "/api/status-page", None),
+        ("GET", "/api/status-page/pages", None),
+        ("PUT", "/api/status-page/token", Some(json!({ "token": "abcdefghijkl" }))),
+        ("DELETE", "/api/status-page/token", None),
+        ("PUT", "/api/status-page/settings", Some(json!({ "emailAlerts": false }))),
+        ("POST", "/api/status-page/sync", None),
+        ("POST", "/api/status-page/remove", None),
+    ];
+    for (method, path, body) in routes.iter().cloned() {
+        let r = h.send(method, path, None, body, &[("authorization", &auth)]).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        let r = h.send(method, path, None, None, &[]).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{method} {path} without anything");
+    }
+
+    // A signed-in admin sees the state; nothing is configured yet.
+    let r = h.send("GET", "/api/status-page", Some(&admin), None, &[]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["token"], json!({ "set": false, "hint": null, "reenter": false }));
+    assert_eq!(r.body["setUp"], false);
+    assert_eq!(r.body["components"].as_array().unwrap().len(), 4, "web, core, main, one node");
+    // Setup needs a token first.
+    let r = h.send("POST", "/api/status-page/sync", Some(&admin), None, &[]).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(code(&r.body), "token_missing");
+    // A token is checked against Better Stack first (unreachable here) and not stored when that fails.
+    let secret = "bs-secret-token-wxyz";
+    let r = h
+        .send("PUT", "/api/status-page/token", Some(&admin), Some(json!({ "token": secret })), &[])
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_GATEWAY);
+    assert_eq!(code(&r.body), "betterstack");
+    assert_eq!(r.body["error"]["message"], "Could not reach Better Stack");
+    let r = h.send("PUT", "/api/status-page/token", Some(&admin), Some(json!({ "token": "a b" })), &[]).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // A token stored directly (as if checked) shows only its last 4 characters.
+    let app = h.state.clone();
+    let (ct, nonce) = crate::statuspage::secret::encrypt(
+        &crate::statuspage::secret::key_path(&app.config.appdata_dir),
+        &crate::statuspage::secret::Secret::new(secret),
+    )
+    .unwrap();
+    let mut s = app.store.sp_settings().await.unwrap();
+    s.token_cipher = Some(ct);
+    s.token_nonce = Some(nonce);
+    s.token_hint = Some("wxyz".into());
+    app.store.sp_save_settings(&s).await.unwrap();
+    let r = h.send("GET", "/api/status-page", Some(&admin), None, &[]).await;
+    assert_eq!(r.body["token"], json!({ "set": true, "hint": "wxyz", "reenter": false }));
+    assert!(!r.body.to_string().contains(secret));
+    // Settings: a page id must look like one.
+    let r = h
+        .send("PUT", "/api/status-page/settings", Some(&admin), Some(json!({ "pageId": "../x" })), &[])
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = h
+        .send(
+            "PUT",
+            "/api/status-page/settings",
+            Some(&admin),
+            Some(json!({ "pageId": "123", "pageName": "Acme", "emailAlerts": false })),
+            &[],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["page"], json!({ "id": "123", "name": "Acme" }));
+    assert_eq!(r.body["emailAlerts"], false);
+    // Removing the token.
+    let r = h.send("DELETE", "/api/status-page/token", Some(&admin), None, &[]).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["token"]["set"], false);
+    let _ = std::fs::remove_dir_all(&app.config.appdata_dir);
 }

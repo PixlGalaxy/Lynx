@@ -191,3 +191,59 @@ export type SavedLogLine = { offset: number; time: string; level: LogLevel | '';
 export type SavedLogPage = { lines: SavedLogLine[]; next: number | null }
 /** A read-only API token (the token itself is only returned once, when it is made). */
 export type ApiToken = { id: number; name: string; createdAt: number; lastUsedAt: number | null }
+
+/** Admin > Status page (Better Stack). The API token itself is never sent back. */
+export type StatusPageReason =
+  | 'ytdlp'
+  | 'dbSlow'
+  | 'ollama'
+  | 'slowGateway'
+  | 'shardDown'
+  | 'reconnects'
+  | 'liveUpdates'
+  | 'other'
+
+export type StatusPageComponent = {
+  key: string
+  name: string
+  url: string
+  /** A monitor and a status page resource exist for it. */
+  linked: boolean
+  /** Not set up yet, or its URL changed: the next sync applies it. */
+  pending: boolean
+  /** Made for a voice bot that no longer exists: removed on the next sync. */
+  stale?: boolean
+  /** Its status on the page as Better Stack last reported it. */
+  remote: 'operational' | 'degraded' | 'downtime' | 'maintenance' | 'not_monitored' | null
+  /** Why Lynx sees it degraded right now (a report opens after 2 minutes). */
+  reasons: StatusPageReason[]
+  reportOpen: boolean
+}
+
+export type StatusPageJob = {
+  running: boolean
+  kind: 'sync' | 'remove' | null
+  finishedAt: number | null
+  ok: boolean | null
+  message: string | null
+}
+
+export type StatusPageState = {
+  token: { set: boolean; hint: string | null; reenter: boolean }
+  page: { id: string; name: string | null } | null
+  emailAlerts: boolean
+  setUp: boolean
+  syncedAt: number | null
+  urlChanged: boolean
+  pageChanged: boolean
+  publicUrl: string
+  components: StatusPageComponent[]
+  job: StatusPageJob
+  evaluatedAt: number | null
+  remoteAt: number | null
+  serverNow: number
+  /** Only in the answer to a new token: the pages it can see. */
+  pages?: StatusPageInfo[]
+}
+
+export type StatusPageInfo = { id: string; name: string; url: string | null }

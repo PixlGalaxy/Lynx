@@ -2,7 +2,9 @@
 //!
 //! `GET /health` returns the whole report: HTTP 200 for `ok` and `degraded`, 503 for `down`.
 //! `GET /health/bots/{index}` returns one bot: 200 while it is connected (or within the reconnect
-//! grace), 503 when it is down, 404 for an unknown index. nginx exposes both at the Activity
+//! grace), 503 when it is down, 404 for an unknown index. `GET /health/core` is the process and its
+//! database only (never the bots' gateways): 200 while the database answers `SELECT 1` within 2 s,
+//! 503 otherwise. nginx exposes them at the Activity
 //! domain root without the panel's frame_id gate (see `nginx.conf` and the README "Monitoring").
 //!
 //! The report is cached for [`CACHE_TTL`] so a flood of requests never reaches the database or
@@ -37,7 +39,7 @@ pub const CACHE_TTL: Duration = Duration::from_secs(5);
 /// The database check gives up after this.
 const DB_TIMEOUT: Duration = Duration::from_secs(2);
 /// An Ollama `/api/ps` answer younger than this (from the radio or the tagger) is reused.
-const OLLAMA_MAX_AGE: Duration = Duration::from_secs(60);
+pub(crate) const OLLAMA_MAX_AGE: Duration = Duration::from_secs(60);
 
 /// Thresholds of the status rules.
 #[derive(Debug, Clone, Copy)]
@@ -219,7 +221,7 @@ pub fn rfc3339(t: SystemTime) -> String {
 
 // ---- computing the report -----------------------------------------------------------------
 
-async fn check_database(app: &AppState) -> DatabaseReport {
+pub(crate) async fn check_database(app: &AppState) -> DatabaseReport {
     let started = Instant::now();
     let res = tokio::time::timeout(DB_TIMEOUT, sqlx::query("SELECT 1").execute(app.store.pool())).await;
     match res {
@@ -285,6 +287,25 @@ pub async fn compute(app: &AppState, limits: &Limits) -> HealthReport {
     }
 }
 
+/// `GET /health/core`: the process and its database.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreReport {
+    /// `ok` or `down`.
+    pub status: Status,
+    pub checked_at: String,
+    pub database: DatabaseReport,
+}
+
+pub async fn compute_core(app: &AppState) -> CoreReport {
+    let database = check_database(app).await;
+    CoreReport {
+        status: if database.ok { Status::Ok } else { Status::Down },
+        checked_at: rfc3339(SystemTime::now()),
+        database,
+    }
+}
+
 // ---- cache --------------------------------------------------------------------------------
 
 /// Serves one computed value for `ttl`. The lock is held while computing, so concurrent callers
@@ -345,6 +366,17 @@ async fn report(s: &ApiState) -> Arc<HealthReport> {
 /// `GET /health`
 pub async fn health(State(s): State<ApiState>) -> Response {
     let r = report(&s).await;
+    let code = if r.status == Status::Down {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::OK
+    };
+    with_headers(code, Json(r.as_ref().clone()))
+}
+
+/// `GET /health/core`
+pub async fn core(State(s): State<ApiState>) -> Response {
+    let r = s.health_core.get_or_compute(|| compute_core(&s.app)).await;
     let code = if r.status == Status::Down {
         StatusCode::SERVICE_UNAVAILABLE
     } else {

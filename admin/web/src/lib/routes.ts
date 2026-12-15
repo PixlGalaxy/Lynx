@@ -2,7 +2,7 @@
 // answer every path with index.html, so a reload stays on the same section. Old `#logs` style
 // links still work: they are read once and replaced by the path.
 
-export type Section = 'overview' | 'activity' | 'notices' | 'tweaks' | 'logs' | 'tokens'
+export type Section = 'overview' | 'activity' | 'notices' | 'tweaks' | 'logs' | 'tokens' | 'statusPage'
 
 export const PATHS: Record<Section, string> = {
   overview: '/overview',
@@ -11,6 +11,7 @@ export const PATHS: Record<Section, string> = {
   tweaks: '/tweaks',
   logs: '/system/logs',
   tokens: '/system/tokens',
+  statusPage: '/system/status-page',
 }
 
 const BY_PATH = new Map(Object.entries(PATHS).map(([s, p]) => [p, s as Section]))

@@ -14,6 +14,8 @@ import type {
   NoticeInput,
   Overview,
   SavedLogPage,
+  StatusPageInfo,
+  StatusPageState,
   Tweaks,
   TweaksInput,
 } from './types'
@@ -102,6 +104,15 @@ export const adminApi = {
   tokens: () => request<{ tokens: ApiToken[]; max: number }>('/tokens'),
   createToken: (name: string) => request<{ token: string; item: ApiToken }>('/tokens', 'POST', { name }),
   revokeToken: (id: number) => request<null>(`/tokens/${id}`, 'DELETE'),
+  statusPage: () => request<StatusPageState>('/status-page'),
+  statusPages: () => request<{ pages: StatusPageInfo[] }>('/status-page/pages'),
+  /** Write-only: checked against Better Stack, stored encrypted, never sent back. */
+  setStatusPageToken: (token: string) => request<StatusPageState>('/status-page/token', 'PUT', { token }),
+  removeStatusPageToken: () => request<StatusPageState>('/status-page/token', 'DELETE'),
+  setStatusPageSettings: (s: { pageId?: string; pageName?: string; emailAlerts?: boolean }) =>
+    request<StatusPageState>('/status-page/settings', 'PUT', s),
+  syncStatusPage: () => request<StatusPageState>('/status-page/sync', 'POST'),
+  removeFromStatusPage: () => request<StatusPageState>('/status-page/remove', 'POST'),
 }
 
 /** Link that downloads one saved day (the session cookie goes along). */

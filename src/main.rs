@@ -18,6 +18,7 @@ mod player;
 mod procs;
 mod sources;
 mod stats;
+mod statuspage;
 mod store;
 mod text;
 mod updates;
@@ -70,6 +71,8 @@ pub struct AppState {
     pub limits: Arc<limits::UserLimits>,
     /// Lifetime usage statistics (admin panel > Activity); None when its database can't be opened.
     pub lifetime: Option<Arc<lifetime::Lifetime>>,
+    /// Better Stack status page integration (admin panel > Status page).
+    pub status_page: statuspage::StatusPage,
     pub shutdown: CancellationToken,
 }
 
@@ -199,8 +202,11 @@ async fn main() -> Result<()> {
         updates: updates.clone(),
         limits: limits.clone(),
         lifetime,
+        status_page: statuspage::StatusPage::new(&config.appdata_dir),
         shutdown: shutdown.clone(),
     };
+    // Degraded reports on the Better Stack status page (does nothing until it is set up).
+    let status_task = statuspage::report::spawn(state.clone());
     let lynx = Arc::new(Lynx {
         limits: limits.clone(),
         config: config.clone(),
@@ -258,6 +264,7 @@ async fn main() -> Result<()> {
         let _ = notice_task.await;
         let _ = update_task.await;
         let _ = maintenance.await;
+        let _ = status_task.await;
         // Its last flush counts what happened up to the shutdown.
         if let Some(t) = lifetime_task {
             let _ = t.await;

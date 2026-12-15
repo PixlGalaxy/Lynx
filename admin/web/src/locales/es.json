@@ -15,7 +15,8 @@
     "tweaks": "Ajustes",
     "activity": "Actividad",
     "logs": "Registros",
-    "tokens": "Tokens"
+    "tokens": "Tokens",
+    "statusPage": "Página de estado"
   },
   "errors": {
     "generic": "Algo salió mal. Inténtalo de nuevo.",
@@ -27,7 +28,9 @@
     "busy": "Lynx no respondió a tiempo. Inténtalo de nuevo.",
     "too_many_streams": "Hay demasiados visores de registros abiertos. Cierra uno y vuelve a intentarlo.",
     "too_many_tokens": "Ya hay 20 tokens. Revoca uno primero.",
-    "not_found": "No se encontró."
+    "not_found": "No se encontró.",
+    "token_missing": "Primero introduce un token de la API de Better Stack.",
+    "job_running": "Ya hay una configuración en curso. Espera a que termine."
   },
   "off": {
     "title": "El panel de administración no está disponible",
@@ -324,5 +327,67 @@
     "revokeQuestion": "¿Revocarlo? Deja de funcionar al instante.",
     "cancel": "Cancelar",
     "full": "Tienes {{max}} tokens, el máximo. Revoca uno para crear otro."
+  },
+  "statusPage": {
+    "intro": "Muestra Lynx en tu página de estado de Better Stack: una sección \"Lynx Discord Bot\" con Web Panel, Lynx Core, Lynx Main y un Node por cada bot de voz. Los monitores de Better Stack revisan Lynx desde fuera cada 3 minutos y ponen una entrada en rojo cuando está caída; Lynx marca una entrada en amarillo (degradada) con un reporte de estado cuando algo lleva 2 minutos fallando, y lo cierra tras 2 minutos funcionando bien. No se envía nada a Better Stack hasta que lo configures aquí.",
+    "tokenTitle": "Token de la API de Better Stack",
+    "tokenLabel": "Token de la API",
+    "tokenHint": "Better Stack → Settings → API tokens (un Team API token de Uptime). Se comprueba, se guarda cifrado y no se vuelve a mostrar.",
+    "tokenSave": "Guardar token",
+    "tokenSet": "Configurado, termina en",
+    "tokenReplace": "Reemplazar",
+    "tokenRemove": "Quitar",
+    "tokenRemoveQuestion": "¿Quitar el token? Lynx deja de publicar reportes; lo que creó en Better Stack se queda.",
+    "tokenReenter": "El token guardado ya no se puede leer (falta o cambió su archivo de clave en la carpeta de datos). Vuelve a introducir el token.",
+    "cancel": "Cancelar",
+    "setupTitle": "Página de estado",
+    "needToken": "Primero guarda un token de la API.",
+    "pageLabel": "Página de estado",
+    "pagePlaceholder": "Elige una página de estado",
+    "pagesLoading": "Cargando tus páginas de estado...",
+    "emailLabel": "Avisarme por correo cuando un monitor se caiga",
+    "emailHint": "El aviso por correo de Better Stack en cada monitor. Se aplica en el próximo Configurar / Sincronizar.",
+    "setUp": "Configurar",
+    "sync": "Sincronizar",
+    "syncNeeded": "Algo cambió (la dirección, la página de estado o el número de bots de voz). Sincroniza para actualizar Better Stack.",
+    "remove": "Quitar de Better Stack",
+    "removeQuestion": "¿Borrar los monitores, la sección y sus entradas que creó Lynx?",
+    "syncing": "Configurando en Better Stack...",
+    "removing": "Quitando de Better Stack...",
+    "jobFailed": "No funcionó y no quedó nada a medias: {{message}}",
+    "apiSaid": "Better Stack respondió: {{message}}",
+    "syncedAt": "Última sincronización: {{when}}",
+    "liveTitle": "Estado en vivo",
+    "liveHint": "El estado en la página según lo último que informó Better Stack (el rojo viene de sus monitores), si Lynx tiene abierto un reporte de degradación y lo que Lynx ve ahora mismo. Un reporte se abre tras 2 minutos con problemas.",
+    "remoteAt": "actualizado {{when}}",
+    "colComponent": "Componente",
+    "colState": "En la página",
+    "colReport": "Reporte de Lynx",
+    "colLynx": "Lynx ve",
+    "reportOpen": "Abierto (degradado)",
+    "reportNone": "—",
+    "healthy": "Funciona con normalidad",
+    "pending": "Se aplica en la próxima sincronización",
+    "stale": "Bot de voz quitado: se borra en la próxima sincronización",
+    "state": {
+      "operational": "Operativo",
+      "degraded": "Degradado",
+      "downtime": "Caído",
+      "maintenance": "Mantenimiento",
+      "unknown": "Desconocido",
+      "notSetUp": "Sin configurar"
+    },
+    "reason": {
+      "ytdlp": "yt-dlp falta o no funciona",
+      "dbSlow": "La base de datos va lenta (más de 1 s)",
+      "ollama": "Ollama no responde (radio no disponible)",
+      "slowGateway": "Ping del gateway de Discord por encima de 1000 ms",
+      "shardDown": "Un shard lleva más de 30 s caído",
+      "reconnects": "Se reconectó a Discord 3 veces o más en 10 minutos",
+      "liveUpdates": "La conexión en vivo del panel falló a través de la dirección pública",
+      "other": "Algo más va mal"
+    },
+    "syncDone": "Better Stack está al día.",
+    "removeDone": "Se quitó de Better Stack todo lo que creó Lynx."
   }
 }

@@ -2,7 +2,7 @@
 //! it is in and which voice channel it sits in per guild. Also the bot assignment rule.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         Arc, Mutex, OnceLock,
@@ -100,6 +100,15 @@ impl BotInfo {
             .lock()
             .map(|g| g.status(total, Instant::now()))
             .unwrap_or_default()
+    }
+
+    /// How many times a connected shard of this bot lost its gateway session within `window`
+    /// (status page: repeated reconnects).
+    pub fn recent_drops(&self, window: Duration) -> usize {
+        self.gateway
+            .lock()
+            .map(|mut g| g.drops_within(window, Instant::now()))
+            .unwrap_or(0)
     }
 
     pub fn set_shard_manager(&self, shards: Arc<ShardManager>) {
@@ -210,7 +219,11 @@ struct GatewayTracker {
     partial_since: Option<(Instant, SystemTime)>,
     /// No shard connected since.
     none_since: Option<Instant>,
+    /// When a connected shard went down (newest last), at most [`MAX_DROPS`] kept.
+    drops: VecDeque<Instant>,
 }
+
+const MAX_DROPS: usize = 64;
 
 impl GatewayTracker {
     fn new(now: Instant, wall: SystemTime) -> Self {
@@ -218,10 +231,28 @@ impl GatewayTracker {
             up: HashMap::new(),
             partial_since: Some((now, wall)),
             none_since: Some(now),
+            drops: VecDeque::new(),
         }
     }
 
+    fn note_drop(&mut self, now: Instant) {
+        if self.drops.len() >= MAX_DROPS {
+            self.drops.pop_front();
+        }
+        self.drops.push_back(now);
+    }
+
+    fn drops_within(&mut self, window: Duration, now: Instant) -> usize {
+        while self.drops.front().is_some_and(|t| now.saturating_duration_since(*t) > window) {
+            self.drops.pop_front();
+        }
+        self.drops.len()
+    }
+
     fn set(&mut self, shard: u32, connected: bool, total: u32, now: Instant, wall: SystemTime) {
+        if !connected && self.up.get(&shard) == Some(&true) {
+            self.note_drop(now);
+        }
         self.up.insert(shard, connected);
         self.update(total, now, wall);
     }
@@ -229,6 +260,14 @@ impl GatewayTracker {
     /// Fold in the shard manager's view: listed shards take its stage, shards it no longer runs
     /// are down.
     fn reconcile(&mut self, stages: &[(u32, bool)], total: u32, now: Instant, wall: SystemTime) {
+        let was_up: Vec<u32> = self.up.iter().filter(|(_, v)| **v).map(|(k, _)| *k).collect();
+        let dropped = was_up
+            .iter()
+            .filter(|id| !stages.iter().any(|(s, c)| s == *id && *c))
+            .count();
+        for _ in 0..dropped {
+            self.note_drop(now);
+        }
         for v in self.up.values_mut() {
             *v = false;
         }
@@ -769,6 +808,12 @@ mod tests {
         g.reconcile(&[(0, true), (1, true)], 2, s(60), w30);
         let st = g.status(2, s(61));
         assert_eq!((st.degraded_for, st.down_for, st.down_since), (None, None, None));
+        // Drops counted: shard 1 at 30 s, shard 0 at 50 s (reconcile); none for the startup.
+        assert_eq!(g.drops_within(Duration::from_secs(600), s(61)), 2);
+        g.set(0, false, 2, s(70), w30);
+        g.set(0, false, 2, s(71), w30);
+        assert_eq!(g.drops_within(Duration::from_secs(600), s(72)), 3, "a shard already down is not a new drop");
+        assert_eq!(g.drops_within(Duration::from_secs(600), s(655)), 1, "old drops age out");
     }
 
     #[tokio::test]
