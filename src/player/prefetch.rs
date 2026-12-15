@@ -37,20 +37,22 @@ pub const JOB_MAX: Duration = Duration::from_secs(150);
 /// this left), so a refresh really gets a new URL.
 const REFRESH_BELOW_SECS: i64 = crate::sources::ytdlp::STREAM_MIN_REMAINING;
 
-/// What this player prefetches.
+/// Whose queue this player prefetches (for the logs): every player prefetches the next tracks of
+/// the queue it plays. Saved audio is per channel, and the stream cache hands out URLs only while
+/// fresh, so a jam member could not start from the host's work: it prepares its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
-    /// Its own queue: URLs and heads.
+    /// Its own queue.
     Own,
-    /// Jam host: URLs and heads of the shared queue, for every member.
+    /// Jam host: the shared queue.
     Host,
-    /// Jam member: nothing; it reuses the host's URLs (stream cache) and heads.
+    /// Jam member: the shared queue too, into its own channel's saved audio.
     Member,
 }
 
 impl Role {
     pub fn fetches(self) -> bool {
-        self != Role::Member
+        true
     }
 }
 
@@ -565,24 +567,23 @@ mod tests {
 
     /// Jam members never start prefetches (and drop what they had when they became members).
     #[test]
-    fn jam_members_do_not_prefetch() {
+    fn jam_members_prefetch_too() {
         let t0 = Instant::now();
         let ids = uids(2);
+        // A member prepares the shared queue's next tracks like the host does (its own saved audio).
+        let mut m = Prefetcher::new(2);
+        m.track_started(t0, true);
+        let t = t0 + FIRST_AFTER_START;
+        let plan = m.tick(t, &wants(&ids), 0, NOW, Role::Member);
+        assert_eq!(plan.start.map(|s| s.0), Some(ids[0]));
+        // Becoming a member keeps what was prepared as host.
         let mut p = Prefetcher::new(2);
         p.track_started(t0, true);
-        let t = t0 + FIRST_AFTER_START;
         let plan = p.tick(t, &wants(&ids), 0, NOW, Role::Host);
         finish(&mut p, &plan, t, NOW + 3600);
         p.queue_changed(t);
         let plan = p.tick(t + DEBOUNCE, &wants(&ids), 0, NOW, Role::Member);
-        assert_eq!(plan.discard, vec![ids[0]]);
-        assert_eq!(plan.start, None);
-        assert_eq!(p.tick(t + DEBOUNCE + STAGGER * 3, &wants(&ids), 0, NOW, Role::Member).start, None);
-        // A member from the start never fetches either.
-        let mut m = Prefetcher::new(2);
-        m.track_started(t0, true);
-        assert_eq!(m.tick(t, &wants(&ids), 0, NOW, Role::Member), Plan::default());
-        assert_eq!(m.deadline(), None);
+        assert!(plan.discard.is_empty());
     }
 
     /// A track asked to play while it is being prefetched waits for that job instead of a second
