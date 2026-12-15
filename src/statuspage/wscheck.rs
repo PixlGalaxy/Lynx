@@ -14,6 +14,8 @@ use ws_client::tungstenite::Message;
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// Session sent by the check (never a valid one: real sessions are 64 hex characters).
 const PROBE_SESSION: &str = "lynx-status-check";
+/// Header marking the check's request, so the panel's usage stats do not count it.
+pub const PROBE_HEADER: &str = "x-lynx-self-check";
 
 /// `wss://host[:port][/prefix]/backend/ws` for an `https://` (or `ws://` for an `http://`) public URL.
 pub fn socket_url(public_url: &str) -> Option<String> {
@@ -32,7 +34,10 @@ pub fn socket_url(public_url: &str) -> Option<String> {
 /// True when the server answered over the socket (a 4xxx close code or any message).
 pub async fn check(url: &str, timeout: Duration) -> bool {
     let run = async {
-        let (mut ws, _) = ws_client::connect_async(url).await.ok()?;
+        use ws_client::tungstenite::client::IntoClientRequest;
+        let mut req = url.into_client_request().ok()?;
+        req.headers_mut().insert(PROBE_HEADER, ws_client::tungstenite::http::HeaderValue::from_static("1"));
+        let (mut ws, _) = ws_client::connect_async(req).await.ok()?;
         let hello = format!(r#"{{"type":"auth","session":"{PROBE_SESSION}"}}"#);
         ws.send(Message::Text(hello.into())).await.ok()?;
         let answered = match ws.next().await {

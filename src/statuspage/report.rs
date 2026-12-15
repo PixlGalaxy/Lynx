@@ -151,9 +151,15 @@ pub async fn evaluate(app: &AppState, web: &mut WebCheck, now: Instant) -> HashM
     if let Some(url) = wscheck::socket_url(&app.config.public_url) {
         let every = if web.ok { WEB_EVERY_OK } else { WEB_EVERY_FAILING };
         if web.last_at.is_none_or(|t| now.saturating_duration_since(t) >= every) {
-            web.ok = wscheck::check(&url, wscheck::TIMEOUT).await;
+            let ok = wscheck::check(&url, wscheck::TIMEOUT).await;
+            // Logged only when it changes (it runs every few minutes).
+            match (web.last_at.is_some(), web.ok, ok) {
+                (_, true, false) => warn!("status page: the panel WebSocket self-check fails (live updates through the public URL)"),
+                (true, false, true) => info!("status page: the panel WebSocket self-check works again"),
+                _ => {}
+            }
+            web.ok = ok;
             web.last_at = Some(now);
-            debug!(ok = web.ok, "status page: panel WebSocket self-check");
         }
         if !web.ok {
             panel.push(why::LIVE_UPDATES);

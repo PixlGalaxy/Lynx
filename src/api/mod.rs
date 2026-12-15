@@ -251,6 +251,10 @@ pub fn router(state: ApiState) -> Router {
 }
 
 async fn count_request(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    // The status page's own WebSocket check is not panel usage.
+    if req.headers().contains_key(crate::statuspage::wscheck::PROBE_HEADER) {
+        return next.run(req).await;
+    }
     if let Some(p) = req.extensions().get::<axum::extract::MatchedPath>() {
         crate::stats::api(crate::stats::api_group(p.as_str()));
     }
