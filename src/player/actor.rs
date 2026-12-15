@@ -2399,8 +2399,27 @@ impl Player {
             }
             return;
         }
+        if prev.host != view.host && view.host == me {
+            self.take_over_jam();
+        }
         self.jam_notices(&prev, &view, me);
         self.apply_jam_view(&view).await;
+    }
+
+    /// This channel became the jam's host (the previous host left): the shared queue is its own
+    /// now, as for the channel that started the jam. Its queue from before joining is dropped, so
+    /// ending the jam keeps the music playing instead of bringing that old queue back, and a
+    /// restart resumes the shared queue.
+    fn take_over_jam(&mut self) {
+        let Some(link) = self.jam.as_mut() else { return };
+        if link.saved.take().is_some() {
+            info!(
+                guild = self.guild_id,
+                channel = self.voice_channel_id,
+                "became the jam host: the shared queue is this channel's own now"
+            );
+            self.persist(true);
+        }
     }
 
     fn jam_notices(&mut self, prev: &JamView, view: &JamView, me: SessionKey) {
@@ -3458,6 +3477,41 @@ mod tests {
         until_closed(&host).await;
         assert!(!jam.view().ended);
         assert!(member_slot.read().unwrap().empty_channel_deadline.is_none());
+        member.send(Command::End(EndReason::Shutdown)).await.unwrap();
+    }
+
+    /// A member that inherits the host role and then ends the jam keeps the shared queue: its own
+    /// queue from before joining does not come back (it is the host now, like the jam's starter).
+    #[tokio::test]
+    async fn inherited_host_ending_the_jam_keeps_the_shared_queue() {
+        let (manager, bot) = test_manager().await;
+        let (host, host_slot) = spawn_on(&manager, &bot, VOICE, None);
+        let (member, member_slot) = spawn_on(&manager, &bot, VOICE + 1, Some(restore_of(&["own"])));
+        for tx in [&host, &member] {
+            tx.send(Command::Humans(HashSet::from([5]))).await.unwrap();
+        }
+        until_snap(&host_slot, |s| s.empty_channel_deadline.is_none()).await;
+        let jam = ask(&host, |reply| Command::JamCreate { reply }).await.unwrap();
+        ask(&member, |reply| Command::JamJoin { jam: jam.clone(), reply }).await.unwrap();
+        until_snap(&host_slot, |s| s.jam.as_ref().is_some_and(|j| j.members.len() == 2)).await;
+        let member_key = SessionKey {
+            guild_id: GUILD,
+            voice_channel_id: VOICE + 1,
+        };
+        // The host channel empties: the member becomes the host.
+        host.send(Command::Humans(HashSet::new())).await.unwrap();
+        until_snap(&member_slot, |s| s.jam.as_ref().is_some_and(|j| j.host == member_key)).await;
+        until_closed(&host).await;
+        // It ends the jam: no own queue comes back.
+        jam.end();
+        until_snap(&member_slot, |s| s.jam.is_none()).await;
+        let snap = member_slot.read().unwrap().clone();
+        let own_back = snap
+            .current
+            .iter()
+            .chain(snap.upcoming.iter())
+            .any(|e| e.info.youtube_id.as_deref() == Some("own"));
+        assert!(!own_back, "the queue from before joining came back");
         member.send(Command::End(EndReason::Shutdown)).await.unwrap();
     }
 
