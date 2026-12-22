@@ -33,8 +33,10 @@ use tracing::{debug, warn};
 
 use crate::store::{Loudness, Store};
 
-/// The level songs are brought towards (what YouTube and Spotify normalize to).
-pub const TARGET_LUFS: f64 = -14.0;
+/// The level songs are brought towards. Louder than the -14 LUFS YouTube and Spotify normalize
+/// to: most current pop and reggaeton comes at -7 to -10, and quiet songs can rarely be raised
+/// without clipping, so -14 would mostly lower everything and make the bot quieter overall.
+pub const TARGET_LUFS: f64 = -11.0;
 /// Songs this close to the target are not changed.
 pub const DEADBAND_DB: f64 = 2.0;
 /// Loud songs are lowered by at most this much.
@@ -215,28 +217,33 @@ mod tests {
 
     #[test]
     fn songs_near_the_target_are_left_alone() {
-        assert_eq!(gain_db(l(-14.0, -1.0)), None);
-        assert_eq!(gain_db(l(-12.1, -0.5)), None);
-        assert_eq!(gain_db(l(-15.9, -3.0)), None);
+        assert_eq!(gain_db(l(-11.0, -1.0)), None);
+        assert_eq!(gain_db(l(-9.1, -0.5)), None);
+        assert_eq!(gain_db(l(-12.9, -3.0)), None);
+        // Measured on real uploads: -10.5 LUFS is left alone.
+        assert_eq!(gain_db(l(-10.5, 1.7)), None);
     }
 
     #[test]
     fn loud_songs_are_lowered_up_to_ten_db() {
-        assert_eq!(gain_db(l(-8.0, 0.0)), Some(-6.0));
-        assert_eq!(gain_db(l(-9.8, -0.1)), Some(-4.2));
+        assert_eq!(gain_db(l(-5.0, 0.0)), Some(-6.0));
+        assert_eq!(gain_db(l(-6.8, -0.1)), Some(-4.2));
         assert_eq!(gain_db(l(0.0, 0.0)), Some(-10.0));
+        // Measured on real uploads (-8.1 and -7.1 LUFS).
+        assert_eq!(gain_db(l(-8.1, 1.8)), Some(-2.9));
+        assert_eq!(gain_db(l(-7.1, 3.0)), Some(-3.9));
     }
 
     #[test]
     fn quiet_songs_are_raised_at_most_six_db_and_never_past_the_peak_ceiling() {
         // Plenty of headroom: up to the target, capped at +6.
-        assert_eq!(gain_db(l(-17.0, -10.0)), Some(3.0));
-        assert_eq!(gain_db(l(-25.0, -15.0)), Some(6.0));
+        assert_eq!(gain_db(l(-14.0, -10.0)), Some(3.0));
+        assert_eq!(gain_db(l(-22.0, -15.0)), Some(6.0));
         // The peak allows only +2: raised that much and no more (no clipping).
-        assert_eq!(gain_db(l(-20.0, -3.0)), Some(2.0));
+        assert_eq!(gain_db(l(-17.0, -3.0)), Some(2.0));
         // Already peaking near full scale: not raised at all.
-        assert_eq!(gain_db(l(-20.0, -1.2)), None);
-        assert_eq!(gain_db(l(-20.0, 0.0)), None);
+        assert_eq!(gain_db(l(-17.0, -1.2)), None);
+        assert_eq!(gain_db(l(-17.0, 0.0)), None);
     }
 
     #[test]

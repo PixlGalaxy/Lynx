@@ -866,8 +866,8 @@
         "example": "You set 60%. The next time Lynx joins a voice channel it plays at 60%. Someone turns it up to 80% there; other channels still start at 60%."
       },
       "volumeLeveling": {
-        "body": "Lynx measures each song once, the first time it is saved, and plays the ones that are much louder or quieter than the rest at a similar volume (the level YouTube and Spotify use). Songs that already sound right are not touched. Loud songs are lowered by up to 10 dB; quiet ones are raised by at most 6 dB and only as far as their loudest moment allows, so nothing ever distorts. It only changes the volume, never how the song sounds, and only when a song starts. A song not measured yet plays as it is. On by default.",
-        "example": "A remix plays much louder than the ballad before it. With levelling on it starts about 6 dB lower, so you don't have to touch the volume. The ballad, already at a normal level, is left as it is."
+        "body": "Lynx measures each song once, the first time it is saved, and plays the ones that are much louder or quieter than the rest at a similar volume. Songs that already sound right are not touched. Loud songs are lowered by up to 10 dB; quiet ones are raised by at most 6 dB and only as far as their loudest moment allows, so nothing ever distorts. It only changes the volume, never how the song sounds, and only when a song starts. A song not measured yet plays as it is. On by default.",
+        "example": "A remix plays much louder than the ballad before it. With levelling on it starts about 4 dB lower, so you don't have to touch the volume. The ballad, already at a normal level, is left as it is."
       }
     },
     "player": {

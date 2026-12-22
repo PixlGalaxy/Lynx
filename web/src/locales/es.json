@@ -866,8 +866,8 @@
         "example": "Pones 60 %. La próxima vez que Lynx entre a un canal de voz sonará al 60 %. Alguien lo sube al 80 % allí; los demás canales siguen empezando al 60 %."
       },
       "volumeLeveling": {
-        "body": "Lynx mide cada canción una sola vez, la primera vez que la guarda, y hace que las que suenan mucho más fuertes o más bajas que el resto suenen a un volumen parecido (el nivel que usan YouTube y Spotify). Las canciones que ya suenan bien no se tocan. Las fuertes se bajan hasta 10 dB; las bajas se suben como máximo 6 dB y solo hasta donde su momento más fuerte lo permite, así que nunca distorsiona. Solo cambia el volumen, nunca cómo suena la canción, y solo cuando empieza. Una canción que aún no se midió suena tal cual. Encendido por defecto.",
-        "example": "Un remix suena mucho más fuerte que la balada de antes. Con la nivelación encendida empieza unos 6 dB más bajo, sin que tengas que tocar el volumen. La balada, que ya estaba a un nivel normal, se queda igual."
+        "body": "Lynx mide cada canción una sola vez, la primera vez que la guarda, y hace que las que suenan mucho más fuertes o más bajas que el resto suenen a un volumen parecido. Las canciones que ya suenan bien no se tocan. Las fuertes se bajan hasta 10 dB; las bajas se suben como máximo 6 dB y solo hasta donde su momento más fuerte lo permite, así que nunca distorsiona. Solo cambia el volumen, nunca cómo suena la canción, y solo cuando empieza. Una canción que aún no se midió suena tal cual. Encendido por defecto.",
+        "example": "Un remix suena mucho más fuerte que la balada de antes. Con la nivelación encendida empieza unos 4 dB más bajo, sin que tengas que tocar el volumen. La balada, que ya estaba a un nivel normal, se queda igual."
       }
     },
     "player": {

@@ -49,7 +49,7 @@ Every request for a stream asks for at most 8 MiB (saving and playing alike; the
 
 ### Volume levelling
 
-Some uploads are much louder or quieter than others. Once a track's audio is saved, Lynx measures it in the background, one track at a time (about a second each): its EBU R128 integrated loudness (LUFS; gating leaves silence and quiet intros out) and its highest sample. The result is kept in the database per track, once for every server. When a measured track starts, it plays nearer -14 LUFS, the level YouTube and Spotify normalize to:
+Some uploads are much louder or quieter than others. Once a track's audio is saved, Lynx measures it in the background, one track at a time (about a second each): its EBU R128 integrated loudness (LUFS; gating leaves silence and quiet intros out) and its highest sample. The result is kept in the database per track, once for every server. When a measured track starts, it plays nearer -11 LUFS (louder than the -14 YouTube and Spotify use: most current pop comes at -7 to -10, and quiet songs can rarely be raised without clipping, so -14 would mostly make everything quieter):
 
 - within 2 dB of it: untouched, so a song that already sounds right is never raised;
 - louder: lowered by up to 10 dB;
