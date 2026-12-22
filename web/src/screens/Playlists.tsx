@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronRight, ListMusic, ListPlus, ListStart, Pin, Plus, RefreshCw, Timer, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '../components/Toasts'
 import { Artwork, Button, Card, Empty, IconButton, Notice, PageSpinner, Spinner, TileArtwork, Tip } from '../components/ui'
@@ -44,6 +44,22 @@ function useNow(active: boolean) {
     return () => clearInterval(id)
   }, [active])
   return now
+}
+
+/** "Already in the queue: add it again?", in place of the add button. */
+function AgainPrompt({ count, busy, onYes, onNo }: { count: number; busy: boolean; onYes: () => void; onNo: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <div role="status" className="flex flex-wrap items-center justify-end gap-2 text-xs">
+      <span className="text-muted">{t('playlists.againQuestion', { count })}</span>
+      <Button variant="primary" size="xs" icon={<ListPlus size={13} />} loading={busy} onClick={onYes}>
+        {t('playlists.addAgain')}
+      </Button>
+      <Button size="xs" disabled={busy} onClick={onNo}>
+        {t('common.cancel')}
+      </Button>
+    </div>
+  )
 }
 
 function PlaylistRow({
@@ -110,6 +126,8 @@ function PlaylistList({ onOpen }: { onOpen: (p: SavedPlaylist) => void }) {
   const [data, setData] = useState<SavedPlaylists | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [adding, setAdding] = useState<string | null>(null)
+  /** The list whose songs are still in the queue, and how many: asking before adding it again. */
+  const [asking, setAsking] = useState<{ id: string; count: number } | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -157,11 +175,16 @@ function PlaylistList({ onOpen }: { onOpen: (p: SavedPlaylist) => void }) {
 
   // The whole list, like "Add all to queue" inside it (the list then moves to the top).
   const canAdd = !!channelId && permissions.canAdd
-  const addAll = async (p: SavedPlaylist) => {
+  const addAll = async (p: SavedPlaylist, again = false) => {
     if (!channelId) return
     setAdding(p.id)
-    const res = await run(() => api.addPlaylist(channelId, p.id))
+    const res = await run(() => api.addPlaylist(channelId, p.id, undefined, 'end', again))
     setAdding(null)
+    if (res?.alreadyQueued) {
+      setAsking({ id: p.id, count: res.alreadyQueued })
+      return
+    }
+    setAsking(null)
     if (res) {
       toast.push('success', t('queue.added', { count: res.added }))
       void load()
@@ -194,15 +217,26 @@ function PlaylistList({ onOpen }: { onOpen: (p: SavedPlaylist) => void }) {
         ) : (
           <ul className="-mt-px">
             {data.playlists.map((p) => (
-              <PlaylistRow
-                key={p.id}
-                p={p}
-                onOpen={() => onOpen(p)}
-                onPin={() => void pin(p)}
-                onRemove={() => void remove(p)}
-                onAdd={canAdd ? () => void addAll(p) : undefined}
-                adding={adding === p.id}
-              />
+              <Fragment key={p.id}>
+                <PlaylistRow
+                  p={p}
+                  onOpen={() => onOpen(p)}
+                  onPin={() => void pin(p)}
+                  onRemove={() => void remove(p)}
+                  onAdd={canAdd ? () => void addAll(p) : undefined}
+                  adding={adding === p.id}
+                />
+                {asking?.id === p.id && (
+                  <li className="px-3 pb-2.5">
+                    <AgainPrompt
+                      count={asking.count}
+                      busy={adding === p.id}
+                      onYes={() => void addAll(p, true)}
+                      onNo={() => setAsking(null)}
+                    />
+                  </li>
+                )}
+              </Fragment>
             ))}
           </ul>
         )}
@@ -220,6 +254,8 @@ function PlaylistDetail({ initial, onBack }: { initial: SavedPlaylist; onBack: (
   const [refreshing, setRefreshing] = useState(false)
   const [cooldownUntil, setCooldownUntil] = useState(0)
   const [adding, setAdding] = useState<string | null>(null)
+  /** Songs of this list still in the queue: asking before adding it again. */
+  const [asking, setAsking] = useState<number | null>(null)
   const [, force] = useState(0)
   const alive = useRef(true)
   useEffect(() => {
@@ -268,11 +304,16 @@ function PlaylistDetail({ initial, onBack }: { initial: SavedPlaylist; onBack: (
     }
   }
 
-  const add = async (key: string, trackUrl?: string, position: AddPosition = 'end') => {
+  const add = async (key: string, trackUrl?: string, position: AddPosition = 'end', again = false) => {
     if (!channelId || (position === 'next' && !canNext)) return
     setAdding(key)
-    const res = await run(() => api.addPlaylist(channelId, initial.id, trackUrl, position))
+    const res = await run(() => api.addPlaylist(channelId, initial.id, trackUrl, position, again))
     setAdding(null)
+    if (res?.alreadyQueued) {
+      setAsking(res.alreadyQueued)
+      return
+    }
+    if (!trackUrl) setAsking(null)
     if (res) toast.push('success', t(position === 'next' ? 'queue.addedNext' : 'queue.added', { count: res.added }))
   }
 
@@ -308,16 +349,25 @@ function PlaylistDetail({ initial, onBack }: { initial: SavedPlaylist; onBack: (
         bodyClassName=""
       >
         <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-          <Button
-            variant="primary"
-            size="sm"
-            icon={<ListPlus size={14} />}
-            loading={adding === 'all'}
-            disabled={!canAdd || !data || tracks.length === 0 || adding !== null}
-            onClick={() => void add('all')}
-          >
-            {t('playlists.addAll')}
-          </Button>
+          {asking !== null ? (
+            <AgainPrompt
+              count={asking}
+              busy={adding === 'all'}
+              onYes={() => void add('all', undefined, 'end', true)}
+              onNo={() => setAsking(null)}
+            />
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<ListPlus size={14} />}
+              loading={adding === 'all'}
+              disabled={!canAdd || !data || tracks.length === 0 || adding !== null}
+              onClick={() => void add('all')}
+            >
+              {t('playlists.addAll')}
+            </Button>
+          )}
           <Button
             size="sm"
             icon={<RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />}

@@ -189,12 +189,15 @@ export const api = {
   playlistTracks: (id: string) => request<PlaylistTracks>(`/playlists/${encodeURIComponent(id)}/tracks`),
   /** Fetch it again. Limited by the server: once every 5 s; spamming blocks it for 5 minutes (`refresh_blocked`). */
   refreshPlaylist: (id: string) => request<PlaylistTracks>(`/playlists/${encodeURIComponent(id)}/refresh`, 'POST'),
-  /** Queue the whole playlist, or one of its songs (`trackUrl`), like the add box would. */
-  addPlaylist: (channelId: string, id: string, trackUrl?: string, position: AddPosition = 'end') =>
-    request<{ added: number }>(
+  /**
+   * Queue the whole playlist, or one of its songs (`trackUrl`), like the add box would. The whole
+   * list is not queued while songs of it are still to play (`alreadyQueued`), unless `again`.
+   */
+  addPlaylist: (channelId: string, id: string, trackUrl?: string, position: AddPosition = 'end', again = false) =>
+    request<{ added: number; alreadyQueued?: number }>(
       `/playlists/${encodeURIComponent(id)}/add`,
       'POST',
-      trackUrl ? { channelId, trackUrl, position } : { channelId, position },
+      trackUrl ? { channelId, trackUrl, position } : { channelId, position, again },
     ),
 
   /** Save a list (a queue entry's `source.url`) to your playlists, like queueing it would. */

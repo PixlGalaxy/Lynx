@@ -386,10 +386,23 @@ pub struct AddBody {
     /// End of the queue (default) or right after the current song, like `/api/queue/add`.
     #[serde(default)]
     position: AddPosition,
+    /// Queue the whole list even when songs of it are still to play.
+    #[serde(default)]
+    again: bool,
+}
+
+/// Songs of the list `url` among `entries` (the current and upcoming ones of a queue).
+pub fn queued_from_list<'a>(entries: impl IntoIterator<Item = &'a crate::player::Entry>, url: &str) -> usize {
+    entries
+        .into_iter()
+        .filter(|e| e.source.as_ref().is_some_and(|s| s.list.url == url))
+        .count()
 }
 
 /// `POST /api/playlists/{id}/add`: queue the list (or one song of it) like `/api/queue/add` would,
-/// from the shared cache. Queueing the whole list moves it to the top of the saved lists.
+/// from the shared cache. Queueing the whole list moves it to the top of the saved lists. When
+/// songs of the list are still to play in this channel's queue (in a jam, the shared one), the
+/// whole list is not queued unless `again` is set: the answer is `added: 0` with `alreadyQueued`.
 pub async fn add(
     State(st): State<ApiState>,
     m: Member,
@@ -401,6 +414,19 @@ pub async fn add(
     let (p, list) = st.saved_playlist(user, &id).await?;
     let next = b.position == AddPosition::Next;
     st.add_checks(&m, channel, next).await?;
+    if b.track_url.is_none() && !b.again {
+        if let Some(player) = st.app.players.get(m.guild_id, channel) {
+            let snap = player.snapshot();
+            // Played ones do not count: only the current song and the upcoming ones.
+            let queued = queued_from_list(snap.current.iter().chain(&snap.upcoming), &list.url);
+            if queued > 0 {
+                return Ok(Json(Added {
+                    added: 0,
+                    already_queued: Some(queued),
+                }));
+            }
+        }
+    }
     let c = st.list_tracks(&list, false, m.guild_id).await?;
     let mut req = play_request(&m, channel, "");
     req.next = next;
@@ -428,6 +454,7 @@ pub async fn add(
     .map_err(play_error)?;
     Ok(Json(Added {
         added: played.push.added,
+        already_queued: None,
     }))
 }
 

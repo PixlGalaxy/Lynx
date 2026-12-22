@@ -223,7 +223,9 @@
       "youtube": "YouTube",
       "youtube_music": "YouTube Music",
       "apple_music": "Apple Music"
-    }
+    },
+    "againQuestion": "Ya está en la cola ({{count}} por sonar). ¿Agregarla otra vez?",
+    "addAgain": "Agregar otra vez"
   },
   "reason": {
     "tag": "Radio",

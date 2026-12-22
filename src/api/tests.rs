@@ -1783,6 +1783,90 @@ async fn seed_playlist(h: &Harness, user: u64) -> (String, String) {
 }
 
 #[tokio::test]
+async fn a_playlist_still_in_the_queue_asks_before_adding_it_again() {
+    use crate::player::{QueueEntry, Requester, Restore, StartRequest};
+    use crate::sources::lists::{ListOrigin, SourcePlatform, TrackSource};
+    let h = harness().await;
+    h.fake.set_voice(ANA, Some(VOICE));
+    let (ana, _) = h.login("ana", Some(VOICE)).await;
+    let (id, url) = seed_playlist(&h, ANA).await;
+    let list = Arc::new(ListOrigin {
+        name: "Top Hits".into(),
+        image: None,
+        platform: SourcePlatform::Spotify,
+        url: crate::sources::ListRef::parse(&url).unwrap().url,
+        total: 2,
+    });
+    // The queue: a song of another list playing, then two songs of this list.
+    let tracks = ["bbbbbbbbbbb", "dQw4w9WgXcQ", "aaaaaaaaaaa"]
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let mut e = QueueEntry::new(crate::store::test_util::track(t), Requester::id_only(ANA));
+            e.source = (i > 0).then(|| TrackSource { list: list.clone(), index: i as u32 });
+            Arc::new(e)
+        })
+        .collect();
+    h.state.app.players.start_detached(StartRequest {
+        guild_id: GUILD,
+        voice_channel_id: VOICE,
+        bot_index: 0,
+        text_channel_id: None,
+        started_by: ANA,
+        humans: HashSet::new(),
+        settings: Default::default(),
+        restore: Some(Restore {
+            tracks,
+            index: 0,
+            loop_mode: Default::default(),
+            shuffle: None,
+            volume: 100,
+            position_ms: 0,
+            after_restart: false,
+        }),
+    });
+    let add = format!("/api/playlists/{id}/add");
+    let body = |again: bool| json!({ "channelId": VOICE.to_string(), "again": again });
+
+    // Songs of it still to play: nothing added, the panel asks.
+    let (s, v) = h.call("POST", &add, Some(&ana), Some(body(false))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v, json!({ "added": 0, "alreadyQueued": 2 }));
+    // "Add again" and one song of the list go on to queueing (which the test player refuses).
+    let (_, v) = h.call("POST", &add, Some(&ana), Some(body(true))).await;
+    assert!(v.get("alreadyQueued").is_none(), "{v}");
+    let one = json!({ "channelId": VOICE.to_string(), "trackUrl": "https://www.youtube.com/watch?v=aaaaaaaaaaa" });
+    let (_, v) = h.call("POST", &add, Some(&ana), Some(one)).await;
+    assert!(v.get("alreadyQueued").is_none(), "{v}");
+}
+
+#[test]
+fn queued_from_list_counts_only_songs_still_to_play() {
+    use crate::player::{QueueEntry, Requester};
+    use crate::sources::lists::{ListOrigin, SourcePlatform, TrackSource};
+    let list = |url: &str| {
+        Arc::new(ListOrigin {
+            name: "L".into(),
+            image: None,
+            platform: SourcePlatform::Spotify,
+            url: url.into(),
+            total: 3,
+        })
+    };
+    let (a, b) = (list("https://open.spotify.com/playlist/a"), list("https://open.spotify.com/playlist/b"));
+    let entry = |from: Option<&Arc<ListOrigin>>| {
+        let mut e = QueueEntry::new(crate::store::test_util::track("ccccccccccc"), Requester::id_only(ANA));
+        e.source = from.map(|l| TrackSource { list: l.clone(), index: 1 });
+        Arc::new(e)
+    };
+    let queue = [entry(Some(&a)), entry(Some(&b)), entry(None), entry(Some(&a))];
+    let n = |u: &str| super::playlists::queued_from_list(&queue, u);
+    assert_eq!(n("https://open.spotify.com/playlist/a"), 2);
+    assert_eq!(n("https://open.spotify.com/playlist/b"), 1);
+    assert_eq!(n("https://open.spotify.com/playlist/c"), 0);
+}
+
+#[tokio::test]
 async fn saved_playlists_routes() {
     let h = harness().await;
     h.fake.set_voice(ANA, Some(VOICE));

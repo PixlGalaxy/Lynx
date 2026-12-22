@@ -1174,6 +1174,11 @@ async function handle(req: IncomingMessage, url: URL, f: Flags, session: string 
           throw new HttpError(403, 'channel_not_allowed')
         }
         const all = playlistSongs(p)
+        // Like the API: the whole list is not queued again while songs of it are still to play.
+        if (typeof body.trackUrl !== 'string' && body.again !== true) {
+          const queued = [s.current, ...s.upcoming].filter((t) => t?.source?.url === p.url).length
+          if (queued > 0) return { added: 0, alreadyQueued: queued }
+        }
         const picked = typeof body.trackUrl === 'string' ? all.filter((t) => t.url === body.trackUrl).slice(0, 1) : all
         if (picked.length === 0) throw new HttpError(404, 'not_found')
         const room = Math.max(0, s.settings.maxQueueLength - s.upcoming.length)

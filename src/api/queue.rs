@@ -90,8 +90,13 @@ pub struct AddBody {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Added {
     pub added: usize,
+    /// A saved playlist was not queued because this many of its songs are still to play in the
+    /// queue (the panel asks before sending it again with `again`). Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub already_queued: Option<usize>,
 }
 
 pub async fn add(State(st): State<ApiState>, m: Member, Body(b): Body<AddBody>) -> ApiResult<Json<Added>> {
@@ -109,6 +114,7 @@ pub async fn add(State(st): State<ApiState>, m: Member, Body(b): Body<AddBody>) 
         .map_err(play_error)?;
     Ok(Json(Added {
         added: played.push.added,
+        already_queued: None,
     }))
 }
 
