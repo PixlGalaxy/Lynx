@@ -87,6 +87,8 @@ pub struct Config {
     pub terms_url: Option<String>,
     pub privacy_url: Option<String>,
     pub support_url: Option<String>,
+    /// Public status page (`STATUS_URL`), linked from the panel's Help and `/about`, `/invite`.
+    pub status_url: Option<String>,
 }
 
 impl Config {
@@ -163,6 +165,7 @@ impl Config {
             terms_url: optional("TERMS_URL"),
             privacy_url: optional("PRIVACY_URL"),
             support_url: optional("SUPPORT_URL"),
+            status_url: optional("STATUS_URL"),
         };
 
         if cfg.spotify_client_id.is_some() != cfg.spotify_client_secret.is_some() {

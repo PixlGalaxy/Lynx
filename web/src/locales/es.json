@@ -603,7 +603,8 @@
       "landing": "Web de Lynx",
       "terms": "Términos del servicio",
       "privacy": "Política de privacidad",
-      "support": "Soporte"
+      "support": "Soporte",
+      "status": "Estado del servicio"
     },
     "developedBy": "Desarrollado por",
     "hostedOn": "Alojado en"

@@ -603,7 +603,8 @@
       "landing": "Lynx website",
       "terms": "Terms of service",
       "privacy": "Privacy policy",
-      "support": "Support"
+      "support": "Support",
+      "status": "Status"
     },
     "developedBy": "Developed by",
     "hostedOn": "Hosted on"

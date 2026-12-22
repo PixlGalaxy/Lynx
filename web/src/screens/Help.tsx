@@ -44,7 +44,7 @@ const PANEL_AREAS: Array<{ id: string; ai?: boolean }> = [
   { id: 'language' },
 ]
 
-const LINKS: Array<keyof PublicLinks> = ['landing', 'terms', 'privacy', 'support']
+const LINKS: Array<keyof PublicLinks> = ['landing', 'terms', 'privacy', 'support', 'status']
 
 const ACCESS_TONE = { anyone: 'neutral', control: 'amber', vote: 'sky' } as const
 

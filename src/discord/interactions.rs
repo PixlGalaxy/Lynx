@@ -344,6 +344,7 @@ async fn command(lynx: &Lynx, http: &Http, cmd: &CommandInteraction) {
                 &lynx.main_invite(),
                 c.support_url.as_deref(),
                 c.landing_url.as_deref(),
+                c.status_url.as_deref(),
                 &lynx.i18n,
             );
             return inv.send(msg).await;

@@ -567,6 +567,7 @@ pub(crate) mod test_util {
             terms_url: None,
             privacy_url: None,
             support_url: None,
+            status_url: None,
         }
     }
 }

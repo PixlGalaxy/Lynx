@@ -1,7 +1,7 @@
 // Mirrors plan/api.md (the shared contract with the Rust backend). Snowflakes are strings.
 import type { Background } from './background'
 
-export type PublicLinks = { landing?: string; terms?: string; privacy?: string; support?: string }
+export type PublicLinks = { landing?: string; terms?: string; privacy?: string; support?: string; status?: string }
 /** Operator notice (scheduled downtime...), as the server lets anyone see it. Times are epoch ms. */
 export type PublicNotice = {
   id: number

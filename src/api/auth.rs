@@ -33,6 +33,7 @@ pub async fn public(State(st): State<ApiState>) -> Json<Value> {
         ("terms", &c.terms_url),
         ("privacy", &c.privacy_url),
         ("support", &c.support_url),
+        ("status", &c.status_url),
     ] {
         if let Some(v) = v {
             links.insert(k.into(), Value::String(v.clone()));

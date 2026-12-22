@@ -145,6 +145,7 @@ pub async fn card(lynx: &Lynx) -> Message {
         invite_url: &lynx.main_invite(),
         support_url: lynx.config.support_url.as_deref(),
         website_url: lynx.config.landing_url.as_deref(),
+        status_url: lynx.config.status_url.as_deref(),
     };
     cards::about(&v, &lynx.i18n)
 }

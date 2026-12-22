@@ -1257,8 +1257,8 @@ pub fn node_notice(invite_url: &str, i18n: &I18n) -> Message {
 // Invite and about
 // ---------------------------------------------------------------------------
 
-/// Link buttons to the support server and the website, when they are configured.
-fn info_links(support_url: Option<&str>, website_url: Option<&str>, i18n: &I18n) -> Vec<Button> {
+/// Link buttons to the support server, the website and the status page, when they are configured.
+fn info_links(support_url: Option<&str>, website_url: Option<&str>, status_url: Option<&str>, i18n: &I18n) -> Vec<Button> {
     let ok = |u: &&str| u.starts_with("https://") || u.starts_with("http://");
     let mut out = Vec::new();
     if let Some(u) = support_url.filter(ok) {
@@ -1267,13 +1267,22 @@ fn info_links(support_url: Option<&str>, website_url: Option<&str>, i18n: &I18n)
     if let Some(u) = website_url.filter(ok) {
         out.push(Button::link(i18n.t("bot.button.website", &[]), u));
     }
+    if let Some(u) = status_url.filter(ok) {
+        out.push(Button::link(i18n.t("bot.button.status", &[]), u));
+    }
     out
 }
 
 /// Ephemeral reply to `/invite`.
-pub fn invite(invite_url: &str, support_url: Option<&str>, website_url: Option<&str>, i18n: &I18n) -> Message {
+pub fn invite(
+    invite_url: &str,
+    support_url: Option<&str>,
+    website_url: Option<&str>,
+    status_url: Option<&str>,
+    i18n: &I18n,
+) -> Message {
     let mut row = vec![Button::link(i18n.t("bot.button.invite_main", &[]), invite_url)];
-    row.extend(info_links(support_url, website_url, i18n));
+    row.extend(info_links(support_url, website_url, status_url, i18n));
     container(
         Tone::Info,
         vec![
@@ -1310,6 +1319,7 @@ pub struct About<'a> {
     pub invite_url: &'a str,
     pub support_url: Option<&'a str>,
     pub website_url: Option<&'a str>,
+    pub status_url: Option<&'a str>,
 }
 
 /// `3d 4h 12m`, `4h 12m`, `12m 5s`, `5s`.
@@ -1397,7 +1407,7 @@ pub fn about(v: &About, i18n: &I18n) -> Message {
         Button::link(i18n.t("bot.button.source", &[]), SOURCE_URL),
         Button::link(i18n.t("bot.button.invite_main", &[]), v.invite_url),
     ];
-    row.extend(info_links(v.support_url, v.website_url, i18n));
+    row.extend(info_links(v.support_url, v.website_url, v.status_url, i18n));
     children.push(Component::Row(row));
     container(Tone::Info, children).ephemeral(true)
 }
@@ -2090,6 +2100,7 @@ mod tests {
             invite_url: "https://discord.com/oauth2/authorize?client_id=1",
             support_url: Some("https://discord.gg/support"),
             website_url: Some("https://lynx.example"),
+            status_url: Some("https://status.lynx.example"),
         }
     }
 
@@ -2108,6 +2119,7 @@ mod tests {
                 "https://discord.com/x",
                 Some("https://discord.gg/s"),
                 Some("https://w"),
+                Some("https://st"),
                 &i,
             )
             .to_json();
@@ -2115,7 +2127,7 @@ mod tests {
             assert_eq!(types(&inv["components"][0]["components"]), vec![10, 1]);
             assert_eq!(
                 link_urls(&inv),
-                vec!["https://discord.com/x", "https://discord.gg/s", "https://w"]
+                vec!["https://discord.com/x", "https://discord.gg/s", "https://w", "https://st"]
             );
             check_text(&all_text(&inv));
 
@@ -2138,9 +2150,9 @@ mod tests {
         }
         // No support or website configured: only the invite (and source code) buttons.
         let i = i18n();
-        let inv = invite("https://discord.com/x", None, Some("not a url"), &i).to_json();
+        let inv = invite("https://discord.com/x", None, Some("not a url"), None, &i).to_json();
         assert_eq!(link_urls(&inv), vec!["https://discord.com/x"]);
-        assert_eq!(look(invite("https://d", None, None, &i)), vec!["5 -"]);
+        assert_eq!(look(invite("https://d", None, None, None, &i)), vec!["5 -"]);
 
         let v = about_info(
             Some(std::time::Duration::from_millis(42)),
@@ -2170,11 +2182,12 @@ mod tests {
                 SOURCE_URL,
                 "https://discord.com/oauth2/authorize?client_id=1",
                 "https://discord.gg/support",
-                "https://lynx.example"
+                "https://lynx.example",
+                "https://status.lynx.example"
             ]
         );
         // Link buttons carry no icon of ours.
-        assert_eq!(look(about(&v, &i)), vec!["5 -", "5 -", "5 -", "5 -"]);
+        assert_eq!(look(about(&v, &i)), vec!["5 -", "5 -", "5 -", "5 -", "5 -"]);
 
         let early = about(&about_info(None, None, YtdlpLine::Checking), &i).to_json();
         let text = all_text(&early);
