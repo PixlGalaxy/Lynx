@@ -329,7 +329,7 @@
     "full": "You have {{max}} tokens, the most allowed. Revoke one to make another."
   },
   "statusPage": {
-    "intro": "Show Lynx on your Better Stack status page: a section \"Lynx Discord Bot\" with Web Panel, Lynx Core, Lynx Main and one Node per voice bot. Better Stack monitors check Lynx from outside every 3 minutes and turn an entry red when it is down; Lynx itself marks an entry yellow (degraded) with a status report when something has been wrong for 2 minutes, and resolves it after 2 minutes back to normal. Nothing is sent to Better Stack until you set it up here.",
+    "intro": "Show Lynx on your Better Stack status page: a section \"Lynx Discord Bot\" with Web Panel, Lynx Core, Lynx Main and Lynx Nodes (every voice bot in one entry: orange when some are down, red when all are). Better Stack monitors check Lynx from outside every 3 minutes and turn an entry red when it is down; Lynx itself marks an entry yellow (degraded) with a status report when something has been wrong for 2 minutes, and resolves it after 2 minutes back to normal. Nothing is sent to Better Stack until you set it up here.",
     "tokenTitle": "Better Stack API token",
     "tokenLabel": "API token",
     "tokenHint": "Better Stack → Settings → API tokens (a Team API token for Uptime). It is checked, stored encrypted and never shown again.",
@@ -368,7 +368,7 @@
     "reportNone": "—",
     "healthy": "Working normally",
     "pending": "Applied on the next sync",
-    "stale": "Voice bot removed: deleted on the next sync",
+    "stale": "No longer used: deleted on the next sync",
     "state": {
       "operational": "Operational",
       "degraded": "Degraded",
@@ -385,6 +385,7 @@
       "shardDown": "A shard has been down for over 30 s",
       "reconnects": "Reconnected to Discord 3 or more times in 10 minutes",
       "liveUpdates": "The panel's live connection failed through the public address",
+      "nodeDown": "Some voice nodes are offline",
       "other": "Something else is wrong"
     },
     "syncDone": "Better Stack is up to date.",

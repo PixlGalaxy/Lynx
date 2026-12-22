@@ -41,9 +41,16 @@ pub mod why {
     pub const SHARD_DOWN: &str = "Part of the bot has lost its connection to Discord, so some servers may not get answers.";
     pub const RECONNECTS: &str = "The bot keeps reconnecting to Discord, so commands and playback may be interrupted.";
     pub const LIVE_UPDATES: &str = "Live updates in the panel may not work.";
+    pub const NODE_DOWN: &str = "Offline, so music may not start in some voice channels.";
 
-    /// Short code of a reason (the admin panel translates it).
+    /// A reason for some of the voice bots: `Node 1, Node 3: <text>`.
+    pub fn for_nodes(names: &[String], text: &str) -> String {
+        format!("{}: {text}", names.join(", "))
+    }
+
+    /// Short code of a reason (the admin panel translates it). Node names in front are ignored.
     pub fn code(text: &str) -> &'static str {
+        let text = text.rsplit_once(": ").map_or(text, |(_, t)| t);
         match text {
             YTDLP => "ytdlp",
             DB_SLOW => "dbSlow",
@@ -52,6 +59,7 @@ pub mod why {
             SHARD_DOWN => "shardDown",
             RECONNECTS => "reconnects",
             LIVE_UPDATES => "liveUpdates",
+            NODE_DOWN => "nodeDown",
             _ => "other",
         }
     }
@@ -109,9 +117,45 @@ pub struct WebCheck {
     ok: bool,
 }
 
+/// Gateway trouble of one bot that is not down (down is the monitor's job, red).
+fn bot_trouble(g: &crate::discord::registry::GatewayStatus, ping: Option<Duration>, drops: usize) -> Vec<&'static str> {
+    let limits = health::LIMITS;
+    let mut r = Vec::new();
+    if health::bot_status(g, ping, &limits) == health::Status::Down {
+        return r;
+    }
+    if g.shards_connected > 0 && ping.is_some_and(|p| p > limits.max_ping) {
+        r.push(why::SLOW_GATEWAY);
+    }
+    if g.shards_connected > 0 && g.degraded_for.is_some_and(|d| d >= limits.grace) {
+        r.push(why::SHARD_DOWN);
+    }
+    if drops >= RECONNECTS_MAX {
+        r.push(why::RECONNECTS);
+    }
+    r
+}
+
+/// The voice bots' reasons, grouped: `(name, down, trouble)` per node. Some nodes down is
+/// degraded (naming them); every node down is the monitor's red, so not reported here.
+pub fn nodes_reasons(nodes: &[(String, bool, Vec<&'static str>)]) -> Vec<String> {
+    let mut out = Vec::new();
+    let down: Vec<String> = nodes.iter().filter(|n| n.1).map(|n| n.0.clone()).collect();
+    if !down.is_empty() && down.len() < nodes.len() {
+        out.push(why::for_nodes(&down, why::NODE_DOWN));
+    }
+    for text in [why::SLOW_GATEWAY, why::SHARD_DOWN, why::RECONNECTS] {
+        let names: Vec<String> = nodes.iter().filter(|n| n.2.contains(&text)).map(|n| n.0.clone()).collect();
+        if !names.is_empty() {
+            out.push(why::for_nodes(&names, text));
+        }
+    }
+    out
+}
+
 /// Why each component is degraded right now (components missing or empty: healthy).
-pub async fn evaluate(app: &AppState, web: &mut WebCheck, now: Instant) -> HashMap<String, Vec<&'static str>> {
-    let mut out: HashMap<String, Vec<&'static str>> = HashMap::new();
+pub async fn evaluate(app: &AppState, web: &mut WebCheck, now: Instant) -> HashMap<String, Vec<String>> {
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
 
     let mut core = Vec::new();
     let db = health::check_database(app).await;
@@ -125,26 +169,22 @@ pub async fn evaluate(app: &AppState, web: &mut WebCheck, now: Instant) -> HashM
     if app.ai.ollama_reachable(health::OLLAMA_MAX_AGE).await == Some(false) {
         core.push(why::OLLAMA);
     }
-    out.insert("core".into(), core);
+    out.insert("core".into(), core.into_iter().map(str::to_owned).collect());
 
-    let limits = health::LIMITS;
+    let mut nodes = Vec::new();
     for bot in app.bots.bots() {
         let g = bot.gateway_status().await;
         let ping = bot.gateway_latency().await;
-        let mut r = Vec::new();
-        // Down is the monitor's job (red); only partial trouble is reported here.
-        if health::bot_status(&g, ping, &limits) != health::Status::Down {
-            if g.shards_connected > 0 && ping.is_some_and(|p| p > limits.max_ping) {
-                r.push(why::SLOW_GATEWAY);
-            }
-            if g.shards_connected > 0 && g.degraded_for.is_some_and(|d| d >= limits.grace) {
-                r.push(why::SHARD_DOWN);
-            }
-            if bot.recent_drops(RECONNECT_WINDOW) >= RECONNECTS_MAX {
-                r.push(why::RECONNECTS);
-            }
+        let trouble = bot_trouble(&g, ping, bot.recent_drops(RECONNECT_WINDOW));
+        if bot.is_main() {
+            out.insert("bot0".into(), trouble.into_iter().map(str::to_owned).collect());
+        } else {
+            let down = health::bot_status(&g, ping, &health::LIMITS) == health::Status::Down;
+            nodes.push((health::node_name(bot.index), down, trouble));
         }
-        out.insert(format!("bot{}", bot.index), r);
+    }
+    if !nodes.is_empty() {
+        out.insert("nodes".into(), nodes_reasons(&nodes));
     }
 
     let mut panel = Vec::new();
@@ -162,7 +202,7 @@ pub async fn evaluate(app: &AppState, web: &mut WebCheck, now: Instant) -> HashM
             web.last_at = Some(now);
         }
         if !web.ok {
-            panel.push(why::LIVE_UPDATES);
+            panel.push(why::LIVE_UPDATES.to_owned());
         }
     }
     out.insert("web".into(), panel);
@@ -231,7 +271,7 @@ impl Reporter {
 
     /// One round with the given reasons. Does nothing unless a readable token is stored and Set up
     /// has run.
-    pub async fn tick(&mut self, store: &Store, reasons: &HashMap<String, Vec<&'static str>>, now: Instant) {
+    pub async fn tick(&mut self, store: &Store, reasons: &HashMap<String, Vec<String>>, now: Instant) {
         self.sp.set_live(|l| {
             l.reasons = reasons.clone();
             l.evaluated_at = Some(now_secs() * 1000);
@@ -253,7 +293,7 @@ impl Reporter {
         let reports: HashMap<String, SpReport> = reports.into_iter().map(|r| (r.key.clone(), r)).collect();
         for item in &items {
             let Some(resource) = item.resource_id.clone() else { continue };
-            let bad: Vec<&'static str> = reasons.get(&item.key).cloned().unwrap_or_default();
+            let bad: Vec<String> = reasons.get(&item.key).cloned().unwrap_or_default();
             let open = reports.get(&item.key);
             let action = self
                 .tracks
@@ -368,7 +408,38 @@ mod tests {
     }
 
     #[test]
+    fn nodes_are_grouped_and_named() {
+        let n = |name: &str, down: bool, t: Vec<&'static str>| (name.to_owned(), down, t);
+        // One of three down, another slow: both named.
+        let r = nodes_reasons(&[
+            n("Node 1", false, vec![]),
+            n("Node 2", true, vec![]),
+            n("Node 3", false, vec![why::SLOW_GATEWAY]),
+        ]);
+        assert_eq!(
+            r,
+            [
+                format!("Node 2: {}", why::NODE_DOWN),
+                format!("Node 3: {}", why::SLOW_GATEWAY),
+            ]
+        );
+        assert_eq!(why::code(&r[0]), "nodeDown");
+        assert_eq!(why::code(&r[1]), "slowGateway");
+        // Every node down: red from the monitor, nothing here.
+        assert!(nodes_reasons(&[n("Node 1", true, vec![]), n("Node 2", true, vec![])]).is_empty());
+        // All healthy.
+        assert!(nodes_reasons(&[n("Node 1", false, vec![])]).is_empty());
+        // Two with the same trouble share a line.
+        let r = nodes_reasons(&[
+            n("Node 1", false, vec![why::RECONNECTS]),
+            n("Node 2", false, vec![why::RECONNECTS]),
+        ]);
+        assert_eq!(r, [format!("Node 1, Node 2: {}", why::RECONNECTS)]);
+    }
+
+    #[test]
     fn texts_carry_no_ids() {
+        assert_eq!(report_title("nodes"), "Lynx Nodes is degraded");
         assert_eq!(report_title("bot2"), "Node 2 is degraded");
         assert_eq!(report_title("core"), "Lynx Core is degraded");
         assert_eq!(resolved_message("web"), "Web Panel is working normally again.");

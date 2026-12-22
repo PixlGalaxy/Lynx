@@ -2,8 +2,9 @@
 //!
 //! Sync is idempotent: it reuses every id Lynx stored (monitors, the "Lynx Discord Bot" section,
 //! one status page resource per monitor) and only creates what is missing or was deleted in Better
-//! Stack. URLs follow `PUBLIC_URL`, the order is Web Panel, Lynx Core, Lynx Main, Node 1..N, and
-//! Node monitors are added or removed when the number of voice bots changes. When the API refuses
+//! Stack. URLs follow `PUBLIC_URL`, the order is Web Panel, Lynx Core, Lynx Main, Lynx Nodes; Lynx
+//! Nodes is added or removed when there come to be voice bots or none are left, and the one entry
+//! per voice bot older versions made is removed. When the API refuses
 //! anything (plan limit, bad token...), everything this run created is deleted again and the API's
 //! message is returned; the stored state is left as it was.
 
@@ -176,7 +177,8 @@ pub async fn sync(client: &Client, store: &Store, wanted: &[Component], public_u
         }
     };
 
-    // Components no longer wanted (fewer voice bots): off the page, then their monitors.
+    // Components no longer wanted (no voice bots, or older per-node entries): off the page, then
+    // their monitors.
     let surplus: Vec<SpItem> = items
         .values()
         .filter(|i| !wanted.iter().any(|c| c.key == i.key))

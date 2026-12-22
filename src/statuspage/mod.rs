@@ -1,8 +1,9 @@
 //! Better Stack status page integration (admin panel > Status page).
 //!
 //! On the operator's Better Stack status page, a section "Lynx Discord Bot" shows Web Panel, Lynx
-//! Core, Lynx Main and one Node per voice bot. Red (downtime) comes from Better Stack monitors that
-//! check Lynx from outside (`/`, `/health/core`, `/health/bots/N`); yellow (degraded) comes from
+//! Core, Lynx Main and Lynx Nodes (every voice bot in one entry). Red (downtime) comes from Better
+//! Stack monitors that check Lynx from outside (`/`, `/health/core`, `/health/bots/0`,
+//! `/health/nodes`, red only when every voice bot is down); yellow (degraded) comes from
 //! status reports Lynx posts itself when a component has been degraded for 2 minutes in a row (see
 //! [`report`]), resolved after 2 minutes healthy. [`setup`] creates and syncs the monitors, section
 //! and resources; every id is kept in the database. Nothing at all is sent to Better Stack until an
@@ -39,7 +40,7 @@ pub const SECTION_NAME: &str = "Lynx Discord Bot";
 /// One entry of the section, in display order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Component {
-    /// `web`, `core`, `bot0`, `bot1`...
+    /// `web`, `core`, `bot0` (the main bot), `nodes` (the voice bots).
     pub key: String,
     /// Public name on the status page.
     pub name: String,
@@ -50,16 +51,17 @@ pub struct Component {
     pub position: i64,
 }
 
-/// Web Panel, Lynx Core, Lynx Main, Node 1..N for `bots` bots (main included).
+/// Web Panel, Lynx Core, Lynx Main, and Lynx Nodes when there are voice bots (`bots` counts the
+/// main bot too).
 pub fn components(public_url: &str, bots: usize) -> Vec<Component> {
     let base = public_url.trim_end_matches('/');
     let mut out = vec![
         ("web".to_owned(), "Web Panel".to_owned(), format!("{base}/")),
         ("core".to_owned(), "Lynx Core".to_owned(), format!("{base}/health/core")),
+        ("bot0".to_owned(), "Lynx Main".to_owned(), format!("{base}/health/bots/0")),
     ];
-    for i in 0..bots.max(1) {
-        let name = if i == 0 { "Lynx Main".to_owned() } else { format!("Node {i}") };
-        out.push((format!("bot{i}"), name, format!("{base}/health/bots/{i}")));
+    if bots > 1 {
+        out.push(("nodes".to_owned(), "Lynx Nodes".to_owned(), format!("{base}/health/nodes")));
     }
     out.into_iter()
         .enumerate()
@@ -73,12 +75,14 @@ pub fn components(public_url: &str, bots: usize) -> Vec<Component> {
         .collect()
 }
 
-/// Display name of a stored component key.
+/// Display name of a stored component key (`botN` for N > 0: one entry per voice bot, made by
+/// older versions and removed on the next sync).
 pub fn component_name(key: &str) -> String {
     match key {
         "web" => "Web Panel".into(),
         "core" => "Lynx Core".into(),
         "bot0" => "Lynx Main".into(),
+        "nodes" => "Lynx Nodes".into(),
         k => match k.strip_prefix("bot").and_then(|n| n.parse::<usize>().ok()) {
             Some(n) => format!("Node {n}"),
             None => k.to_owned(),
@@ -112,7 +116,7 @@ pub struct Job {
 #[derive(Debug, Clone, Default)]
 pub struct Live {
     /// Component key -> why it is degraded right now (empty: healthy).
-    pub reasons: HashMap<String, Vec<&'static str>>,
+    pub reasons: HashMap<String, Vec<String>>,
     /// Status page resource id -> its status on the page (`operational`, `degraded`, `downtime`...).
     pub remote: HashMap<String, String>,
     /// Epoch ms of the last evaluation / of the last remote read.
@@ -291,7 +295,8 @@ impl StatusPage {
                 })
             })
             .collect();
-        // Items Lynx made that are no longer wanted (fewer voice bots): removed on the next sync.
+        // Items Lynx made that are no longer wanted (no voice bots any more, or one entry per voice
+        // bot from an older version): removed on the next sync.
         for i in items.iter().filter(|i| !wanted.iter().any(|c| c.key == i.key)) {
             rows.push(json!({
                 "key": i.key,

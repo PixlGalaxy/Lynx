@@ -4,7 +4,9 @@
 //! `GET /health/bots/{index}` returns one bot: 200 while it is connected (or within the reconnect
 //! grace), 503 when it is down, 404 for an unknown index. `GET /health/core` is the process and its
 //! database only (never the bots' gateways): 200 while the database answers `SELECT 1` within 2 s,
-//! 503 otherwise. nginx exposes them at the Activity
+//! 503 otherwise. `GET /health/nodes` is the voice bots together: 200 while at least one is up
+//! (`degraded`, naming the others, when some are not ok), 503 when every one is down, 200 with an
+//! empty list when there are none. nginx exposes them at the Activity
 //! domain root without the panel's frame_id gate (see `nginx.conf` and the README "Monitoring").
 //!
 //! The report is cached for [`CACHE_TTL`] so a flood of requests never reaches the database or
@@ -172,6 +174,23 @@ pub fn overall(bots: &[Status], db_ok: bool, ytdlp_ok: bool, ollama_ok: Option<b
     Status::Ok
 }
 
+/// The voice bots together: down only when every one is down, degraded when any is not ok, ok
+/// when all are (or there are none).
+pub fn nodes_status(nodes: &[Status]) -> Status {
+    if !nodes.is_empty() && nodes.iter().all(|s| *s == Status::Down) {
+        return Status::Down;
+    }
+    if nodes.iter().any(|s| *s != Status::Ok) {
+        return Status::Degraded;
+    }
+    Status::Ok
+}
+
+/// Public name of voice bot `index` (1-based, in `NODE_TOKENS` order).
+pub fn node_name(index: usize) -> String {
+    format!("Node {index}")
+}
+
 /// A yt-dlp version is shown only when it looks like one (never an error text).
 fn clean_version(v: &str) -> Option<String> {
     let v = v.trim();
@@ -306,6 +325,51 @@ pub async fn compute_core(app: &AppState) -> CoreReport {
     }
 }
 
+/// One voice bot in `GET /health/nodes`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeReport {
+    pub index: usize,
+    /// `Node N`.
+    pub name: String,
+    pub status: Status,
+}
+
+/// `GET /health/nodes`: the voice bots together.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodesReport {
+    pub status: Status,
+    pub checked_at: String,
+    pub total: usize,
+    pub up: usize,
+    /// Names of the nodes that are not ok (down or degraded).
+    pub trouble: Vec<String>,
+    pub nodes: Vec<NodeReport>,
+}
+
+pub fn nodes_report(r: &HealthReport) -> NodesReport {
+    let nodes: Vec<NodeReport> = r
+        .bots
+        .iter()
+        .filter(|b| b.role == Role::Voice)
+        .map(|b| NodeReport {
+            index: b.index,
+            name: node_name(b.index),
+            status: b.status,
+        })
+        .collect();
+    let statuses: Vec<Status> = nodes.iter().map(|n| n.status).collect();
+    NodesReport {
+        status: nodes_status(&statuses),
+        checked_at: r.checked_at.clone(),
+        total: nodes.len(),
+        up: nodes.iter().filter(|n| n.status != Status::Down).count(),
+        trouble: nodes.iter().filter(|n| n.status != Status::Ok).map(|n| n.name.clone()).collect(),
+        nodes,
+    }
+}
+
 // ---- cache --------------------------------------------------------------------------------
 
 /// Serves one computed value for `ttl`. The lock is held while computing, so concurrent callers
@@ -385,6 +449,17 @@ pub async fn core(State(s): State<ApiState>) -> Response {
     with_headers(code, Json(r.as_ref().clone()))
 }
 
+/// `GET /health/nodes`
+pub async fn nodes(State(s): State<ApiState>) -> Response {
+    let r = nodes_report(&*report(&s).await);
+    let code = if r.status == Status::Down {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::OK
+    };
+    with_headers(code, Json(r))
+}
+
 /// `GET /health/bots/{index}`
 pub async fn bot(State(s): State<ApiState>, Path(index): Path<String>) -> Response {
     let r = report(&s).await;
@@ -450,6 +525,20 @@ mod tests {
         assert_eq!(overall(&[Ok], true, false, None), Degraded);
         assert_eq!(overall(&[Ok], true, true, Some(false)), Degraded);
         assert_eq!(overall(&[], true, true, None), Down);
+    }
+
+    #[test]
+    fn nodes_rules() {
+        use Status::*;
+        assert_eq!(nodes_status(&[]), Ok);
+        assert_eq!(nodes_status(&[Ok, Ok]), Ok);
+        // One of several down or slow: degraded (orange), not down.
+        assert_eq!(nodes_status(&[Ok, Down]), Degraded);
+        assert_eq!(nodes_status(&[Degraded, Ok]), Degraded);
+        assert_eq!(nodes_status(&[Down, Degraded]), Degraded);
+        // Every one down: down (red).
+        assert_eq!(nodes_status(&[Down, Down]), Down);
+        assert_eq!(nodes_status(&[Down]), Down);
     }
 
     #[test]

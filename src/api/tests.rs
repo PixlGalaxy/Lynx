@@ -2012,6 +2012,43 @@ async fn health_core_is_the_process_and_database_only() {
 }
 
 #[tokio::test]
+async fn health_nodes_groups_the_voice_bots() {
+    // Main bot and two voice bots, nobody connected.
+    let h = health_harness(3, NO_GRACE).await;
+    connect(&h, 0, "Lynx");
+    // Every node down: 503, red.
+    let (s, v) = fresh(&h, "/health/nodes").await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{v}");
+    assert_eq!(v["status"], "down");
+    assert_eq!(v["total"], 2);
+    assert_eq!(v["up"], 0);
+    assert_eq!(v["trouble"], json!(["Node 1", "Node 2"]));
+    // One of two up: 200 degraded, naming the other one.
+    connect(&h, 2, "Lynx Voice 2");
+    let (s, v) = fresh(&h, "/health/nodes").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["status"], "degraded");
+    assert_eq!(v["up"], 1);
+    assert_eq!(v["trouble"], json!(["Node 1"]));
+    assert_eq!(v["nodes"][1], json!({ "index": 2, "name": "Node 2", "status": "ok" }));
+    // All up: ok. The main bot never counts here.
+    connect(&h, 1, "Lynx Voice");
+    h.state.app.bots.bot(0).unwrap().set_shard_connected(0, false);
+    let (s, v) = fresh(&h, "/health/nodes").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["status"], "ok", "{v}");
+    assert_eq!(v["trouble"], json!([]));
+    assert!(!v.to_string().contains("Lynx Voice"), "no bot names");
+
+    // No voice bots at all: ok with an empty list.
+    let h = health_harness(1, NO_GRACE).await;
+    let (s, v) = fresh(&h, "/health/nodes").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["status"], "ok");
+    assert_eq!(v["nodes"], json!([]));
+}
+
+#[tokio::test]
 async fn health_rides_out_reconnects_within_the_grace() {
     let h = health_harness(2, super::health::LIMITS).await;
     // Just started, nobody connected yet: within the grace, so not down.

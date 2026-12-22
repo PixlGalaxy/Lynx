@@ -2,7 +2,7 @@
 //!
 //! nginx serves the built panel at `/` and proxies `/backend/*` here with the prefix stripped, so
 //! this router only defines `/api/...`, `/ws`, `/cdn/...`, `/img` and `/healthz` (plan/api.md).
-//! `/health`, `/health/core` and `/health/bots/N` (public reports for uptime monitors) are also
+//! `/health`, `/health/core`, `/health/nodes` and `/health/bots/N` (public reports for uptime monitors) are also
 //! proxied at the domain root.
 
 mod ai;
@@ -188,6 +188,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/health", get(health::health))
         .route("/health/", get(health::health))
         .route("/health/core", get(health::core))
+        .route("/health/nodes", get(health::nodes))
         .route("/health/bots/{index}", get(health::bot))
         .route("/api/public", get(auth::public))
         .route("/api/notices", get(notices::list))

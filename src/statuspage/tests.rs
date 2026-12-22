@@ -236,7 +236,7 @@ async fn setup_creates_everything_in_order_and_is_idempotent() {
     let t = setup_env().await;
     t.configure().await;
     let msg = t.sync(3, PUBLIC).await.unwrap();
-    assert!(msg.contains("5 monitors created"), "{msg}");
+    assert!(msg.contains("4 monitors created"), "{msg}");
     {
         let m = t.m();
         assert_eq!(m.sections.len(), 1);
@@ -248,8 +248,7 @@ async fn setup_creates_everything_in_order_and_is_idempotent() {
                 "https://lynx.example.com/",
                 "https://lynx.example.com/health/core",
                 "https://lynx.example.com/health/bots/0",
-                "https://lynx.example.com/health/bots/1",
-                "https://lynx.example.com/health/bots/2",
+                "https://lynx.example.com/health/nodes",
             ]
         );
         for v in m.monitors.values() {
@@ -268,9 +267,9 @@ async fn setup_creates_everything_in_order_and_is_idempotent() {
         assert!(posts[0].ends_with("/sections"));
         assert!(posts[1].ends_with("/monitors") && posts[2].ends_with("/resources"));
     }
-    assert_eq!(t.resource_names(), ["Web Panel", "Lynx Core", "Lynx Main", "Node 1", "Node 2"]);
+    assert_eq!(t.resource_names(), ["Web Panel", "Lynx Core", "Lynx Main", "Lynx Nodes"]);
     let items = t.store.sp_items().await.unwrap();
-    assert_eq!(items.len(), 5);
+    assert_eq!(items.len(), 4);
     assert!(items.iter().all(|i| i.monitor_id.is_some() && i.resource_id.is_some()));
     let s = t.store.sp_settings().await.unwrap();
     assert_eq!(s.synced_page_id.as_deref(), Some(PAGE));
@@ -279,7 +278,7 @@ async fn setup_creates_everything_in_order_and_is_idempotent() {
     // Again: nothing new, same ids.
     let before = t.creates();
     let msg = t.sync(3, PUBLIC).await.unwrap();
-    assert!(msg.contains("0 monitors created, 5 updated"), "{msg}");
+    assert!(msg.contains("0 monitors created, 4 updated"), "{msg}");
     assert_eq!(t.creates(), before, "a re-run creates nothing");
     assert_eq!(t.store.sp_items().await.unwrap(), items);
 
@@ -290,7 +289,7 @@ async fn setup_creates_everything_in_order_and_is_idempotent() {
     s.email_alerts = false;
     t.store.sp_save_settings(&s).await.unwrap();
     t.sync(3, PUBLIC).await.unwrap();
-    assert_eq!(t.m().monitors.len(), 5);
+    assert_eq!(t.m().monitors.len(), 4);
     assert!(t.m().monitors.values().all(|v| v["email"] == false));
     let core = t.store.sp_items().await.unwrap().into_iter().find(|i| i.key == "core").unwrap();
     assert_ne!(core.monitor_id.as_deref(), Some(gone.as_str()));
@@ -301,32 +300,82 @@ async fn nodes_follow_the_bot_count_and_urls_follow_public_url() {
     let t = setup_env().await;
     t.configure().await;
     t.sync(3, PUBLIC).await.unwrap();
-    // One voice bot fewer: Node 2 goes away (resource and monitor).
-    let msg = t.sync(2, PUBLIC).await.unwrap();
+    // More voice bots: still one Lynx Nodes entry, nothing created.
+    let msg = t.sync(5, PUBLIC).await.unwrap();
+    assert!(msg.contains("0 monitors created"), "{msg}");
+    assert_eq!(t.resource_names(), ["Web Panel", "Lynx Core", "Lynx Main", "Lynx Nodes"]);
+    // No voice bots left: Lynx Nodes goes away (resource and monitor).
+    let msg = t.sync(1, PUBLIC).await.unwrap();
     assert!(msg.contains("1 removed"), "{msg}");
-    assert_eq!(t.resource_names(), ["Web Panel", "Lynx Core", "Lynx Main", "Node 1"]);
+    assert_eq!(t.resource_names(), ["Web Panel", "Lynx Core", "Lynx Main"]);
+    assert_eq!(t.m().monitors.len(), 3);
+    assert_eq!(t.store.sp_items().await.unwrap().len(), 3);
+    // Voice bots again: back at the end.
+    t.sync(2, PUBLIC).await.unwrap();
+    assert_eq!(t.resource_names(), ["Web Panel", "Lynx Core", "Lynx Main", "Lynx Nodes"]);
     assert_eq!(t.m().monitors.len(), 4);
-    assert_eq!(t.store.sp_items().await.unwrap().len(), 4);
-    // Two more: Node 2 and Node 3, at the end.
-    t.sync(4, PUBLIC).await.unwrap();
-    assert_eq!(
-        t.resource_names(),
-        ["Web Panel", "Lynx Core", "Lynx Main", "Node 1", "Node 2", "Node 3"]
-    );
-    assert_eq!(t.m().monitors.len(), 6);
     // A new PUBLIC_URL: every monitor is updated in place.
     let ids: Vec<String> = t.m().monitors.keys().cloned().collect();
-    t.sync(4, "https://new.example.org").await.unwrap();
+    t.sync(2, "https://new.example.org").await.unwrap();
     let m = t.m();
     assert_eq!(m.monitors.keys().cloned().collect::<Vec<_>>(), ids);
     assert!(m.monitors.values().all(|v| v["url"].as_str().unwrap().starts_with("https://new.example.org/")));
 }
 
 #[tokio::test]
+async fn per_node_entries_of_older_versions_are_replaced_by_lynx_nodes() {
+    let t = setup_env().await;
+    t.configure().await;
+    t.sync(1, PUBLIC).await.unwrap();
+    // What an older version made: one monitor and entry per voice bot ("Node 1", "Node 2").
+    let client = t.client();
+    let s = t.store.sp_settings().await.unwrap();
+    let section = s.section_id.clone().unwrap();
+    let mut items = t.store.sp_items().await.unwrap();
+    for i in 1..=2usize {
+        let spec = super::api::MonitorSpec {
+            url: format!("{PUBLIC}/health/bots/{i}"),
+            name: format!("Lynx Node {i}"),
+            email: true,
+        };
+        let monitor = client.create_monitor(&spec).await.unwrap();
+        let resource = client
+            .create_resource(PAGE, &section, &monitor, &format!("Node {i}"), 2 + i as i64)
+            .await
+            .unwrap();
+        items.push(crate::store::SpItem {
+            key: format!("bot{i}"),
+            position: 2 + i as i64,
+            monitor_id: Some(monitor),
+            resource_id: Some(resource),
+            url: spec.url,
+        });
+    }
+    t.store.sp_replace_items(&items).await.unwrap();
+    // The admin view marks them as going away.
+    let v = t.sp.admin_json(&t.store, PUBLIC, 3).await.unwrap();
+    let stale: Vec<&str> = v["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["stale"] == true)
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(stale, ["Node 1", "Node 2"]);
+    // Sync: Lynx Nodes made, the old two removed.
+    let msg = t.sync(3, PUBLIC).await.unwrap();
+    assert!(msg.contains("1 monitors created") && msg.contains("2 removed"), "{msg}");
+    assert_eq!(t.resource_names(), ["Web Panel", "Lynx Core", "Lynx Main", "Lynx Nodes"]);
+    assert_eq!(t.m().monitors.len(), 4);
+    let keys: Vec<String> = t.store.sp_items().await.unwrap().into_iter().map(|i| i.key).collect();
+    assert_eq!(keys, ["web", "core", "bot0", "nodes"]);
+}
+
+#[tokio::test]
 async fn a_refused_create_rolls_this_run_back() {
     let t = setup_env().await;
     t.configure().await;
-    // The plan allows 3 monitors: the 4th is refused.
+    // The plan allows 3 monitors: the 4th (Lynx Nodes) is refused.
     t.m().monitor_limit = Some(3);
     let e = t.sync(3, PUBLIC).await.unwrap_err();
     assert!(e.contains("Monitor limit reached for your plan"), "{e}");
@@ -339,14 +388,14 @@ async fn a_refused_create_rolls_this_run_back() {
     assert!(t.store.sp_items().await.unwrap().is_empty());
     assert!(t.store.sp_settings().await.unwrap().section_id.is_none());
 
-    // With room for 5, setup works; growing to 7 bots is refused and only that run is undone.
-    t.m().monitor_limit = Some(5);
-    t.sync(3, PUBLIC).await.unwrap();
+    // With room for 3, setup without voice bots works; adding them is refused and only that run
+    // is undone.
+    t.sync(1, PUBLIC).await.unwrap();
     let items = t.store.sp_items().await.unwrap();
-    let e = t.sync(5, PUBLIC).await.unwrap_err();
+    let e = t.sync(3, PUBLIC).await.unwrap_err();
     assert!(e.contains("Monitor limit"), "{e}");
-    assert_eq!(t.m().monitors.len(), 5);
-    assert_eq!(t.resource_names(), ["Web Panel", "Lynx Core", "Lynx Main", "Node 1", "Node 2"]);
+    assert_eq!(t.m().monitors.len(), 3);
+    assert_eq!(t.resource_names(), ["Web Panel", "Lynx Core", "Lynx Main"]);
     assert_eq!(t.store.sp_items().await.unwrap(), items, "stored state untouched");
 }
 
@@ -367,8 +416,8 @@ async fn reports_open_and_resolve_after_two_minutes() {
         .unwrap();
     let t0 = Instant::now();
     let at = |s: u64| t0 + Duration::from_secs(s);
-    let bad: HashMap<String, Vec<&'static str>> = [("core".to_owned(), vec![why::YTDLP])].into();
-    let good: HashMap<String, Vec<&'static str>> = HashMap::new();
+    let bad: HashMap<String, Vec<String>> = [("core".to_owned(), vec![why::YTDLP.to_owned()])].into();
+    let good: HashMap<String, Vec<String>> = HashMap::new();
 
     let mut r = Reporter::new(t.sp.clone());
     r.tick(&t.store, &bad, at(0)).await;
@@ -447,7 +496,7 @@ async fn remove_deletes_everything_lynx_made() {
     t.sync(2, PUBLIC).await.unwrap();
     // An open report is resolved first.
     let mut r = Reporter::new(t.sp.clone());
-    let bad: HashMap<String, Vec<&'static str>> = [("bot1".to_owned(), vec![why::SLOW_GATEWAY])].into();
+    let bad: HashMap<String, Vec<String>> = [("nodes".to_owned(), vec![why::for_nodes(&["Node 1".to_owned()], why::SLOW_GATEWAY)])].into();
     let t0 = Instant::now();
     r.tick(&t.store, &bad, t0).await;
     r.tick(&t.store, &bad, t0 + Duration::from_secs(120)).await;
@@ -472,7 +521,7 @@ async fn remove_deletes_everything_lynx_made() {
 #[tokio::test]
 async fn nothing_is_sent_unless_configured_and_bad_tokens_are_refused() {
     let t = setup_env().await;
-    let bad: HashMap<String, Vec<&'static str>> = [("core".to_owned(), vec![why::DB_SLOW])].into();
+    let bad: HashMap<String, Vec<String>> = [("core".to_owned(), vec![why::DB_SLOW.to_owned()])].into();
     let mut r = Reporter::new(t.sp.clone());
     let t0 = Instant::now();
     for s in [0, 60, 120, 180] {
@@ -515,7 +564,7 @@ async fn a_lost_key_file_asks_for_the_token_again() {
     assert_eq!(v["token"]["reenter"], true);
     // Without a readable token nothing is sent.
     let calls = t.m().calls.len();
-    let bad: HashMap<String, Vec<&'static str>> = [("core".to_owned(), vec![why::DB_SLOW])].into();
+    let bad: HashMap<String, Vec<String>> = [("core".to_owned(), vec![why::DB_SLOW.to_owned()])].into();
     let mut r = Reporter::new(t.sp.clone());
     r.tick(&t.store, &bad, Instant::now()).await;
     assert_eq!(t.m().calls.len(), calls);
@@ -529,10 +578,14 @@ async fn a_lost_key_file_asks_for_the_token_again() {
 fn component_list() {
     let c = components("https://x.test/", 3);
     let names: Vec<&str> = c.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["Web Panel", "Lynx Core", "Lynx Main", "Node 1", "Node 2"]);
+    assert_eq!(names, ["Web Panel", "Lynx Core", "Lynx Main", "Lynx Nodes"]);
     let monitors: Vec<&str> = c.iter().map(|c| c.monitor_name.as_str()).collect();
-    assert_eq!(monitors, ["Lynx Web Panel", "Lynx Core", "Lynx Main", "Lynx Node 1", "Lynx Node 2"]);
+    assert_eq!(monitors, ["Lynx Web Panel", "Lynx Core", "Lynx Main", "Lynx Nodes"]);
     assert_eq!(c[0].url, "https://x.test/");
-    assert_eq!(c[4].url, "https://x.test/health/bots/2");
-    assert_eq!(c.iter().map(|c| c.position).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
+    assert_eq!(c[2].url, "https://x.test/health/bots/0");
+    assert_eq!(c[3].url, "https://x.test/health/nodes");
+    assert_eq!(c.iter().map(|c| c.position).collect::<Vec<_>>(), [0, 1, 2, 3]);
+    // Only the main bot: no Lynx Nodes.
+    let keys: Vec<String> = components("https://x.test", 1).into_iter().map(|c| c.key).collect();
+    assert_eq!(keys, ["web", "core", "bot0"]);
 }

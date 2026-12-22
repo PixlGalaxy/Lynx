@@ -329,7 +329,7 @@
     "full": "Tienes {{max}} tokens, el máximo. Revoca uno para crear otro."
   },
   "statusPage": {
-    "intro": "Muestra Lynx en tu página de estado de Better Stack: una sección \"Lynx Discord Bot\" con Web Panel, Lynx Core, Lynx Main y un Node por cada bot de voz. Los monitores de Better Stack revisan Lynx desde fuera cada 3 minutos y ponen una entrada en rojo cuando está caída; Lynx marca una entrada en amarillo (degradada) con un reporte de estado cuando algo lleva 2 minutos fallando, y lo cierra tras 2 minutos funcionando bien. No se envía nada a Better Stack hasta que lo configures aquí.",
+    "intro": "Muestra Lynx en tu página de estado de Better Stack: una sección \"Lynx Discord Bot\" con Web Panel, Lynx Core, Lynx Main y Lynx Nodes (todos los bots de voz en una entrada: naranja si cae alguno, rojo si caen todos). Los monitores de Better Stack revisan Lynx desde fuera cada 3 minutos y ponen una entrada en rojo cuando está caída; Lynx marca una entrada en amarillo (degradada) con un reporte de estado cuando algo lleva 2 minutos fallando, y lo cierra tras 2 minutos funcionando bien. No se envía nada a Better Stack hasta que lo configures aquí.",
     "tokenTitle": "Token de la API de Better Stack",
     "tokenLabel": "Token de la API",
     "tokenHint": "Better Stack → Settings → API tokens (un Team API token de Uptime). Se comprueba, se guarda cifrado y no se vuelve a mostrar.",
@@ -368,7 +368,7 @@
     "reportNone": "—",
     "healthy": "Funciona con normalidad",
     "pending": "Se aplica en la próxima sincronización",
-    "stale": "Bot de voz quitado: se borra en la próxima sincronización",
+    "stale": "Ya no se usa: se borra en la próxima sincronización",
     "state": {
       "operational": "Operativo",
       "degraded": "Degradado",
@@ -385,6 +385,7 @@
       "shardDown": "Un shard lleva más de 30 s caído",
       "reconnects": "Se reconectó a Discord 3 veces o más en 10 minutos",
       "liveUpdates": "La conexión en vivo del panel falló a través de la dirección pública",
+      "nodeDown": "Algunos nodos de voz están desconectados",
       "other": "Algo más va mal"
     },
     "syncDone": "Better Stack está al día.",

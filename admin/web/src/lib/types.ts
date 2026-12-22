@@ -201,6 +201,7 @@ export type StatusPageReason =
   | 'shardDown'
   | 'reconnects'
   | 'liveUpdates'
+  | 'nodeDown'
   | 'other'
 
 export type StatusPageComponent = {
@@ -211,7 +212,7 @@ export type StatusPageComponent = {
   linked: boolean
   /** Not set up yet, or its URL changed: the next sync applies it. */
   pending: boolean
-  /** Made for a voice bot that no longer exists: removed on the next sync. */
+  /** No longer used (no voice bots left, or one entry per voice bot from an older version): removed on the next sync. */
   stale?: boolean
   /** Its status on the page as Better Stack last reported it. */
   remote: 'operational' | 'degraded' | 'downtime' | 'maintenance' | 'not_monitored' | null
