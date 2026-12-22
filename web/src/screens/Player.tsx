@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   Check,
   CircleHelp,
   ListMusic,
@@ -70,6 +71,23 @@ function EmptyChannelBanner({ deadline }: { deadline: number | null }) {
  * same and its release still seeks there (only someone else holding the bar refuses a seek).
  * When someone else takes the bar meanwhile, the drag is cancelled.
  */
+/** Volume levelling of the playing song: "−4.2 dB" (lowered) or "+3.1 dB" (raised). */
+function LevelChip({ db }: { db: number }) {
+  const { t, i18n } = useTranslation()
+  const amount = new Intl.NumberFormat(i18n.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(Math.abs(db))
+  const text = `${db < 0 ? '−' : '+'}${amount} dB`
+  const why = t(db < 0 ? 'player.levelDown' : 'player.levelUp', { db: amount })
+  return (
+    <span className="inline-flex items-center gap-0.5">
+      <Chip title={why}>
+        <AudioLines size={11} aria-hidden />
+        <span aria-label={why}>{text}</span>
+      </Chip>
+      <InfoPopover k="info.player.leveling" label={t('player.leveling')} />
+    </span>
+  )
+}
+
 function SeekBar({ state }: { state: PlayerState }) {
   const { t } = useTranslation()
   const { anchor, setAnchor, channelId, permissions, run, refresh, user, sendSocket, onSeekHold } = useLynx()
@@ -489,6 +507,7 @@ export function PlayerScreen({ onOpenQueue }: { onOpenQueue: () => void }) {
                 </span>
               )}
               {!state.bot.isMain && <Chip title={t('player.nodeBot')}>{state.bot.name}</Chip>}
+              {state.levelDb != null && <LevelChip db={state.levelDb} />}
             </div>
             <div className="min-w-0">
               <h2 className="text-xl font-semibold tracking-tight break-words">{track.title}</h2>

@@ -11,6 +11,7 @@ pub mod heads;
 pub mod http_seek;
 pub mod jam;
 pub mod lifecycle;
+pub mod loudness;
 pub mod messages;
 pub mod playback;
 pub mod prefetch;
@@ -568,11 +569,14 @@ struct ManagerInner {
     jams: jam::Jams,
     /// Prefetched stream heads on disk, shared by every player (jam members open the host's).
     heads: heads::Heads,
+    /// Measures saved tracks for volume levelling (see `loudness`).
+    leveler: loudness::Leveler,
 }
 
 impl PlayerManager {
     pub fn new(deps: PlayerDeps) -> Self {
         let heads = heads::Heads::with_limit(deps.config.download_limit_mbps);
+        let leveler = loudness::Leveler::new(deps.store.clone());
         Self {
             inner: Arc::new(ManagerInner {
                 deps: Arc::new(deps),
@@ -584,6 +588,7 @@ impl PlayerManager {
                 appeared: Notify::new(),
                 jams: jam::Jams::new(),
                 heads,
+                leveler,
             }),
         }
     }
@@ -600,6 +605,11 @@ impl PlayerManager {
     /// Prefetched stream heads (see `heads`).
     pub fn heads(&self) -> &heads::Heads {
         &self.inner.heads
+    }
+
+    /// Volume levelling measures (see `loudness`).
+    pub fn leveler(&self) -> &loudness::Leveler {
+        &self.inner.leveler
     }
 
     pub fn is_closing(&self) -> bool {

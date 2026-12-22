@@ -85,6 +85,8 @@ pub struct GuildSettings {
     pub vote_skip: VoteSkip,
     pub max_queue_length: u32,
     pub default_volume: u16,
+    /// Even out the volume of songs that are much louder or quieter than the rest.
+    pub volume_leveling: bool,
 }
 
 impl Default for GuildSettings {
@@ -94,6 +96,7 @@ impl Default for GuildSettings {
             vote_skip: VoteSkip::default(),
             max_queue_length: DEFAULT_MAX_QUEUE_LENGTH,
             default_volume: DEFAULT_VOLUME,
+            volume_leveling: true,
         }
     }
 }
@@ -114,6 +117,7 @@ pub struct GuildSettingsPatch {
     pub vote_skip: Option<VoteSkipPatch>,
     pub max_queue_length: Option<u32>,
     pub default_volume: Option<u16>,
+    pub volume_leveling: Option<bool>,
 }
 
 impl GuildSettings {
@@ -138,6 +142,9 @@ impl GuildSettings {
         if let Some(v) = patch.default_volume {
             self.default_volume = v;
         }
+        if let Some(v) = patch.volume_leveling {
+            self.volume_leveling = v;
+        }
     }
 
     /// Returns a short reason when a value is out of range.
@@ -160,7 +167,7 @@ impl GuildSettings {
     }
 }
 
-type SettingsRow = (String, bool, String, u32, u32, u16);
+type SettingsRow = (String, bool, String, u32, u32, u16, bool);
 
 fn from_row(r: SettingsRow) -> GuildSettings {
     GuildSettings {
@@ -168,6 +175,7 @@ fn from_row(r: SettingsRow) -> GuildSettings {
         vote_skip: VoteSkip { enabled: r.1, mode: VoteSkipMode::parse(&r.2), value: r.3 },
         max_queue_length: r.4,
         default_volume: r.5,
+        volume_leveling: r.6,
     }
 }
 
@@ -175,8 +183,8 @@ impl Store {
     /// Settings of a guild, or the defaults when it never changed anything.
     pub async fn guild_settings(&self, guild_id: u64) -> Result<GuildSettings> {
         let row: Option<SettingsRow> = sqlx::query_as(
-            "SELECT control_mode, vote_skip_enabled, vote_skip_mode, vote_skip_value, max_queue_length, default_volume \
-             FROM guild_settings WHERE guild_id = ?",
+            "SELECT control_mode, vote_skip_enabled, vote_skip_mode, vote_skip_value, max_queue_length, default_volume, \
+             volume_leveling FROM guild_settings WHERE guild_id = ?",
         )
         .bind(sf(guild_id))
         .fetch_optional(self.pool())
@@ -188,8 +196,8 @@ impl Store {
     pub async fn update_guild_settings(&self, guild_id: u64, patch: &GuildSettingsPatch) -> Result<GuildSettings> {
         let mut tx = self.begin_write().await?;
         let row: Option<SettingsRow> = sqlx::query_as(
-            "SELECT control_mode, vote_skip_enabled, vote_skip_mode, vote_skip_value, max_queue_length, default_volume \
-             FROM guild_settings WHERE guild_id = ?",
+            "SELECT control_mode, vote_skip_enabled, vote_skip_mode, vote_skip_value, max_queue_length, default_volume, \
+             volume_leveling FROM guild_settings WHERE guild_id = ?",
         )
         .bind(sf(guild_id))
         .fetch_optional(&mut *tx)
@@ -201,11 +209,12 @@ impl Store {
         }
         sqlx::query(
             "INSERT INTO guild_settings (guild_id, control_mode, vote_skip_enabled, vote_skip_mode, vote_skip_value, \
-             max_queue_length, default_volume, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
+             max_queue_length, default_volume, volume_leveling, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT(guild_id) DO UPDATE SET control_mode = excluded.control_mode, \
              vote_skip_enabled = excluded.vote_skip_enabled, vote_skip_mode = excluded.vote_skip_mode, \
              vote_skip_value = excluded.vote_skip_value, max_queue_length = excluded.max_queue_length, \
-             default_volume = excluded.default_volume, updated_at = excluded.updated_at",
+             default_volume = excluded.default_volume, volume_leveling = excluded.volume_leveling, \
+             updated_at = excluded.updated_at",
         )
         .bind(sf(guild_id))
         .bind(s.control_mode.as_str())
@@ -214,6 +223,7 @@ impl Store {
         .bind(s.vote_skip.value)
         .bind(s.max_queue_length)
         .bind(s.default_volume)
+        .bind(s.volume_leveling)
         .bind(now_secs())
         .execute(&mut *tx)
         .await?;
@@ -240,6 +250,17 @@ mod tests {
         assert!(!s.vote_skip.enabled);
         assert_eq!(s.max_queue_length, 500);
         assert_eq!(s.default_volume, 100);
+        assert!(s.volume_leveling, "volume levelling is on by default");
+    }
+
+    #[tokio::test]
+    async fn volume_leveling_can_be_turned_off() {
+        let store = Store::open_in_memory().await.unwrap();
+        let patch = GuildSettingsPatch { volume_leveling: Some(false), ..Default::default() };
+        let s = store.update_guild_settings(3, &patch).await.unwrap();
+        assert!(!s.volume_leveling);
+        assert!(!store.guild_settings(3).await.unwrap().volume_leveling);
+        assert_eq!(s.default_volume, 100, "other fields keep their defaults");
     }
 
     #[tokio::test]

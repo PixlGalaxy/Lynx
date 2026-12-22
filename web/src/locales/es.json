@@ -137,7 +137,10 @@
       "wrong": "No es esta",
       "thanksRight": "¡Gracias! La próxima vez suena como la correcta, para todos.",
       "thanksWrong": "¡Gracias! La próxima vez Lynx busca otra versión."
-    }
+    },
+    "leveling": "Volumen nivelado",
+    "levelDown": "Volumen nivelado: esta canción sonaba más fuerte que el resto, así que suena {{db}} dB más baja.",
+    "levelUp": "Volumen nivelado: esta canción sonaba más baja que el resto, así que suena {{db}} dB más alta."
   },
   "pip": {
     "label": "Lynx, reproductor compacto",
@@ -349,7 +352,9 @@
     "removeChannel": "Quitar {{name}}",
     "noCategory": "Sin categoría",
     "voiceChat": "{{name}} (chat de voz)",
-    "unknownChannel": "Canal desconocido"
+    "unknownChannel": "Canal desconocido",
+    "volumeLeveling": "Nivelar volumen",
+    "volumeLevelingHint": "Las canciones mucho más fuertes o más bajas que el resto suenan a un volumen parecido."
   },
   "privacy": {
     "title": "Privacidad",
@@ -859,6 +864,10 @@
       "defaultVolume": {
         "body": "El volumen con el que empieza un canal cuando Lynx entra, del 10 % al 100 %. Por defecto 100 %, que deja el audio sin cambios; Lynx nunca sube más. Cambiar el volumen durante una sesión solo afecta a ese canal, y las sesiones que se recuperan tras un reinicio mantienen su volumen.",
         "example": "Pones 60 %. La próxima vez que Lynx entre a un canal de voz sonará al 60 %. Alguien lo sube al 80 % allí; los demás canales siguen empezando al 60 %."
+      },
+      "volumeLeveling": {
+        "body": "Lynx mide cada canción una sola vez, la primera vez que la guarda, y hace que las que suenan mucho más fuertes o más bajas que el resto suenen a un volumen parecido (el nivel que usan YouTube y Spotify). Las canciones que ya suenan bien no se tocan. Las fuertes se bajan hasta 10 dB; las bajas se suben como máximo 6 dB y solo hasta donde su momento más fuerte lo permite, así que nunca distorsiona. Solo cambia el volumen, nunca cómo suena la canción, y solo cuando empieza. Una canción que aún no se midió suena tal cual. Encendido por defecto.",
+        "example": "Un remix suena mucho más fuerte que la balada de antes. Con la nivelación encendida empieza unos 6 dB más bajo, sin que tengas que tocar el volumen. La balada, que ya estaba a un nivel normal, se queda igual."
       }
     },
     "player": {
@@ -877,6 +886,10 @@
       "stop": {
         "body": "Termina la sesión en este canal: la música se para, la cola se borra, la radio se apaga y Lynx sale del canal de voz. En un jam, este canal sale de él primero. Necesita permiso para controlar la música y no se puede deshacer.",
         "example": "Presionas Parar y confirmas. Lynx sale del canal y la cola desaparece; el próximo /play empieza una sesión nueva."
+      },
+      "leveling": {
+        "body": "Esta canción sonaba mucho más fuerte o más baja que el resto, así que Lynx la pone a un volumen parecido: el valor indica cuánto se bajó (−) o se subió (+). Se fija al empezar la canción y nunca cambia a mitad. Los managers pueden apagarlo en Ajustes > Nivelar volumen.",
+        "example": "−4,2 dB: la canción sonaba más fuerte que la mayoría y suena 4,2 dB más baja. Sin etiqueta: ya sonaba bien, o todavía no se midió."
       }
     },
     "jam": {

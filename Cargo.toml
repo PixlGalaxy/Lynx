@@ -39,6 +39,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 # is checked through the public URL (both crates are already built for serenity / songbird).
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 ws_client = { package = "tokio-tungstenite", version = "0.26", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+ebur128 = "0.1.11"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }

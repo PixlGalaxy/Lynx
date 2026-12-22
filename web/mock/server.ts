@@ -19,6 +19,7 @@
 //   ?ai_track=1      the current song was picked by the AI radio (AI chip, "Selected by AI")
 //   ?radio=off|on|job  fixed radio state: off / on (no job) / a job finding songs (default: demo job cycling)
 //   ?playlists=none|full  no saved playlists / every saved playlist pinned (Playlists tab)
+//   ?level=-4.2|3.1|none  volume levelling of the current song (default -4.2 dB)
 //   ?seek_hold=other|cycle  another listener (Marta) holds the progress bar: all the time, or 4 s
 //                    out of every 9 s (the bar is disabled for you meanwhile)
 // Keys in the browser (mock SDK): `v` moves you 100 -> 101 -> no voice -> 100 (socket `channel`
@@ -62,6 +63,8 @@ type Flags = {
   radio: 'off' | 'on' | 'job' | null
   seekHold: 'other' | 'cycle' | null
   notice: boolean
+  /** `?level=-4.2` / `?level=3.1` / `?level=none`: volume levelling of the current song (default −4.2 dB). */
+  level: number | null
 }
 
 function parseFlags(search: string): Flags {
@@ -82,6 +85,7 @@ function parseFlags(search: string): Flags {
     radio: ['off', 'on', 'job'].includes(p.get('radio') ?? '') ? (p.get('radio') as 'off' | 'on' | 'job') : null,
     seekHold: p.get('seek_hold') === 'other' || p.get('seek_hold') === 'cycle' ? (p.get('seek_hold') as 'other' | 'cycle') : null,
     notice: p.get('notice') !== '0',
+    level: p.get('level') === 'none' ? null : Number(p.get('level') ?? '-4.2') || null,
   }
 }
 // Sessions are `mock.<epoch>.<flags>`; `x` bumps the epoch so every older session gets 401.
@@ -220,6 +224,7 @@ const s = {
     voteSkip: { enabled: false, mode: 'percent', value: 50 },
     maxQueueLength: 500,
     defaultVolume: 100,
+    volumeLeveling: true,
     commandChannels: [],
     voiceChannels: [],
     musicChannel: null,
@@ -351,6 +356,7 @@ function snapshot(f: Flags): PlayerState | null {
     closestMatch: f.closest
       ? { title: 'Jorge correa - Carmelina', durationMs: 248_000, canVote: true, verdict: closestVerdict }
       : null,
+    levelDb: s.current && s.settings.volumeLeveling !== false ? f.level : null,
     voteSkipEnabled: s.settings.voteSkip.enabled,
     version: ++mockVersion,
     jam: jamView(f),

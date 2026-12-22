@@ -504,6 +504,13 @@ export function SettingsScreen() {
             onSave={(defaultVolume) => save({ defaultVolume })}
           />
         </SettingRow>
+        <SettingRow label={t('settings.volumeLeveling')} description={t('settings.volumeLevelingHint')} help="info.settings.volumeLeveling">
+          <Toggle
+            label={t('settings.volumeLeveling')}
+            checked={settings.volumeLeveling !== false}
+            onChange={(volumeLeveling) => save({ volumeLeveling })}
+          />
+        </SettingRow>
       </Card>
 
       {settings && <Empty>{t('settings.savedAutomatically')}</Empty>}

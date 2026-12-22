@@ -132,6 +132,8 @@ export type PlayerState = {
   skipVotes: { current: number; required: number } | null
   /** The current track is the closest match found for a Spotify / Apple Music song, not the exact one. */
   closestMatch?: ClosestMatch | null
+  /** Volume levelling applied to the current track, in dB (negative: lowered). null: unchanged. */
+  levelDb?: number | null
   voteSkipEnabled?: boolean
   /** The jam this channel is in, as the viewer sees it. */
   jam?: Jam | null
@@ -211,6 +213,8 @@ export type GuildSettings = {
   voteSkip: { enabled: boolean; mode: 'count' | 'percent'; value: number }
   maxQueueLength: number
   defaultVolume: number
+  /** Even out songs much louder or quieter than the rest (on by default). */
+  volumeLeveling?: boolean
   /** Text channels (or a voice channel chat) where music commands work. Empty = every channel. */
   commandChannels: string[]
   /** Voice channels where Lynx may play. Empty = every channel. */

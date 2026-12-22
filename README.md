@@ -47,6 +47,16 @@ Each voice channel keeps on disk, under `DATA_DIR/streams/{guild}/{channel}/audi
 
 Every request for a stream asks for at most 8 MiB (saving and playing alike; the next range follows when one ends): YouTube sends a larger range at playback speed. Playback itself is paced by the audio, and `YTDLP_LIMIT_RATE` still caps the yt-dlp fallback (HLS and live streams).
 
+### Volume levelling
+
+Some uploads are much louder or quieter than others. Once a track's audio is saved, Lynx measures it in the background, one track at a time (about a second each): its EBU R128 integrated loudness (LUFS; gating leaves silence and quiet intros out) and its highest sample. The result is kept in the database per track, once for every server. When a measured track starts, it plays nearer -14 LUFS, the level YouTube and Spotify normalize to:
+
+- within 2 dB of it: untouched, so a song that already sounds right is never raised;
+- louder: lowered by up to 10 dB;
+- quieter: raised by at most 6 dB, and only as far as its highest sample stays 1 dB below full scale, so it never clips.
+
+It is a plain volume change on top of the channel's volume (no compressor or limiter: the song's sound is untouched), set when a track starts and never in the middle of it. A track not measured yet (the first time it plays straight from YouTube) plays as it is, and is levelled from its next play. Songs that need no change keep Opus passthrough; a levelled song is re-encoded, as any volume other than 100% already is. It is on by default and managers turn it off per server in the panel (**Settings > Level the volume**), which also restores the playing song at once. The panel shows the change applied to the playing song (for example `−4.2 dB`).
+
 ### Genres
 
 Genres of the tracks played and queued are looked up in the background, shown in the panel as soon as a track gets them, and used by the radio. Only real tags count: a track nobody tagged stays without genres, and Ollama is never asked for them. Sources, in order:

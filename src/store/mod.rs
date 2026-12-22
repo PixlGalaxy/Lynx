@@ -9,6 +9,7 @@ mod channels;
 mod djs;
 mod feedback;
 mod history;
+mod loudness;
 mod maintenance;
 mod match_verdicts;
 mod meta;
@@ -35,6 +36,7 @@ pub use djs::*;
 pub use feedback::*;
 #[allow(unused_imports)]
 pub use history::*;
+pub use loudness::*;
 #[allow(unused_imports)]
 pub use maintenance::*;
 #[allow(unused_imports)]

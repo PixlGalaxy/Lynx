@@ -137,7 +137,10 @@
       "wrong": "Wrong song",
       "thanksRight": "Thanks! Next time it plays as the right song, for everyone.",
       "thanksWrong": "Thanks! Next time Lynx looks for another version."
-    }
+    },
+    "leveling": "Volume levelling",
+    "levelDown": "Volume levelled: this song is louder than most, so it plays {{db}} dB lower.",
+    "levelUp": "Volume levelled: this song is quieter than most, so it plays {{db}} dB higher."
   },
   "pip": {
     "label": "Lynx, compact player",
@@ -349,7 +352,9 @@
     "removeChannel": "Remove {{name}}",
     "noCategory": "No category",
     "voiceChat": "{{name}} (voice chat)",
-    "unknownChannel": "Unknown channel"
+    "unknownChannel": "Unknown channel",
+    "volumeLeveling": "Level the volume",
+    "volumeLevelingHint": "Songs much louder or quieter than the rest play at a similar volume."
   },
   "privacy": {
     "title": "Privacy",
@@ -859,6 +864,10 @@
       "defaultVolume": {
         "body": "The volume a channel starts at when Lynx joins it, from 10% to 100%. Default 100%, which plays the audio untouched; Lynx never goes louder. Changing the volume during a session only affects that channel, and sessions restored after a restart keep their own volume.",
         "example": "You set 60%. The next time Lynx joins a voice channel it plays at 60%. Someone turns it up to 80% there; other channels still start at 60%."
+      },
+      "volumeLeveling": {
+        "body": "Lynx measures each song once, the first time it is saved, and plays the ones that are much louder or quieter than the rest at a similar volume (the level YouTube and Spotify use). Songs that already sound right are not touched. Loud songs are lowered by up to 10 dB; quiet ones are raised by at most 6 dB and only as far as their loudest moment allows, so nothing ever distorts. It only changes the volume, never how the song sounds, and only when a song starts. A song not measured yet plays as it is. On by default.",
+        "example": "A remix plays much louder than the ballad before it. With levelling on it starts about 6 dB lower, so you don't have to touch the volume. The ballad, already at a normal level, is left as it is."
       }
     },
     "player": {
@@ -877,6 +886,10 @@
       "stop": {
         "body": "Ends the session in this channel: the music stops, the queue is cleared, the radio stops and Lynx leaves the voice channel. In a jam, this channel leaves it first. It needs the right to control playback and can't be undone.",
         "example": "You press Stop and confirm. Lynx leaves the channel and the queue is gone; the next /play starts a new session."
+      },
+      "leveling": {
+        "body": "This song was much louder or quieter than the rest, so Lynx plays it at a similar volume: the value shows how much it was lowered (−) or raised (+). It is set when the song starts and never changes in the middle of it. Managers can turn it off in Settings > Level the volume.",
+        "example": "−4.2 dB: the song was louder than most and plays 4.2 dB lower. No tag: it already sounded right, or it isn't measured yet."
       }
     },
     "jam": {

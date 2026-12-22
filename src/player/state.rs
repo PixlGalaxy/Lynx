@@ -75,6 +75,8 @@ pub struct PlayerSnapshot {
     pub jam: Option<std::sync::Arc<super::jam::JamView>>,
     /// The playing track is the closest match found, not the exact recording.
     pub closest_match: Option<crate::sources::matcher::Closest>,
+    /// Volume levelling applied to the playing track (dB; None: unchanged).
+    pub level_db: Option<f64>,
 }
 
 impl PlayerSnapshot {
@@ -197,6 +199,8 @@ pub struct ApiPlayerState {
     pub vote_skip_enabled: bool,
     /// The current track is the closest match found, not the exact one (listeners vote on it).
     pub closest_match: Option<ApiClosestMatch>,
+    /// Volume levelling applied to the current track, in dB (negative: lowered). Null: unchanged.
+    pub level_db: Option<f64>,
     /// `Jam` of the channel (filled in by the API layer, which knows the viewer).
     pub jam: Option<serde_json::Value>,
     /// Who is dragging the progress bar (`api::seek_hold::hold_json`), filled in by the API layer.
@@ -301,6 +305,7 @@ impl PlayerSnapshot {
                 can_vote: c.source_key.is_some(),
                 verdict: c.verdict,
             }),
+            level_db: self.level_db,
             jam: None,
             seek_hold: None,
             server_now: now,
@@ -377,6 +382,7 @@ mod tests {
             ai: None,
             jam: None,
             closest_match: None,
+            level_db: None,
         };
         let mut ctx = ApiContext {
             channel_name: "General".into(),
@@ -453,6 +459,7 @@ mod tests {
             ai: None,
             jam: None,
             closest_match: None,
+            level_db: None,
         };
         let api = snap.to_api(&ApiContext::default());
         assert!((106_000..106_500).contains(&api.position_ms), "{}", api.position_ms);

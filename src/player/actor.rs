@@ -30,6 +30,7 @@ use super::{
     lifecycle::{deadline_epoch_ms, EmptyAction, EmptyChannel, QUEUE_END_LEAVE_AFTER},
     messages::{jam_line, Messenger, MessengerDeps, NpData, OwnedNotice},
     heads::{self, Fetched, HeadKey},
+    loudness,
     playback::{http_input, track_events, ytdlp_input, TrackNotifier, TrackSignal},
     prefetch::{Plan, Prefetcher, Resolved, Role, Taken, Want},
     queue::{Entry, PushError, PushResult, Queue, QueueEntry},
@@ -106,6 +107,7 @@ pub fn initial_snapshot(req: &StartRequest, bot_user_id: u64) -> PlayerSnapshot 
         skip_votes: None,
         ai: None,
         closest_match: None,
+        level_db: None,
         jam: None,
     }
 }
@@ -177,6 +179,8 @@ struct Playing {
     became_playable: bool,
     /// Start-up timings and when the input started being built; logged (once) when playable.
     startup: Option<(PrepareTimings, Instant)>,
+    /// Volume levelling of this track (dB), fixed when it started.
+    level_db: Option<f64>,
 }
 
 impl Playing {
@@ -758,7 +762,7 @@ impl Player {
                 self.volume = volume.clamp(MIN_VOLUME, MAX_VOLUME);
                 if let Some(p) = &self.playing {
                     // 1.0 keeps Opus passthrough; songbird only re-encodes when the volume differs.
-                    let _ = p.handle.set_volume(f32::from(self.volume) / 100.0);
+                    let _ = p.handle.set_volume(self.output_volume(p.level_db));
                 }
                 self.persist(false);
                 self.publish();
@@ -837,7 +841,17 @@ impl Player {
             }
             Command::Settings(s) => {
                 self.volume = self.volume.clamp(MIN_VOLUME, MAX_VOLUME);
+                let leveling_off = self.settings.volume_leveling && !s.volume_leveling;
                 self.settings = s;
+                // Turned off: the playing track goes back to its own volume now (turning it on
+                // applies from the next track, never mid-song).
+                if leveling_off {
+                    let volume = self.output_volume(None);
+                    if let Some(p) = self.playing.as_mut().filter(|p| p.level_db.is_some()) {
+                        p.level_db = None;
+                        let _ = p.handle.set_volume(volume);
+                    }
+                }
                 self.report_queue_limit();
                 self.publish();
             }
@@ -1256,10 +1270,10 @@ impl Player {
         let begun = Instant::now();
         // Taken here so the copy kept for seeks / retries does not hold it.
         let late_music = playable.late_music.take().and_then(|l| l.take());
-        let handle = match self.start_input(&entry, &playable).await {
-            Ok((h, head)) => {
+        let (handle, level_db) = match self.start_input(&entry, &playable).await {
+            Ok((h, head, level)) => {
                 playable.timings.head = head;
-                h
+                (h, level)
             }
             Err(reason) => return self.failed(entry, &reason).await,
         };
@@ -1273,6 +1287,7 @@ impl Player {
             clock: TrackClock::new(!paused),
             became_playable: false,
             startup,
+            level_db,
         });
         self.prefetch.track_started(Instant::now(), !paused);
         // The window moved: keep the previous track's audio, drop older; save this one if needed.
@@ -1322,7 +1337,7 @@ impl Player {
     /// Build the songbird input of `playable` and play it, with the track events, volume and pause
     /// state attached. A prefetched head of the same encode (this player's, or the jam host's)
     /// serves the first bytes from disk.
-    async fn start_input(&mut self, entry: &Entry, playable: &Playable) -> Result<(TrackHandle, HeadFrom), String> {
+    async fn start_input(&mut self, entry: &Entry, playable: &Playable) -> Result<(TrackHandle, HeadFrom, Option<f64>), String> {
         let (input, head) = if playable.ytdlp_fallback {
             let input = ytdlp_input(
                 &self.deps.sources,
@@ -1352,6 +1367,11 @@ impl Player {
             }
             let stream = local.as_ref().unwrap_or(&playable.stream);
             let from = if head.is_some() { HeadFrom::Disk } else { HeadFrom::Net };
+            // Saved before it was measured (an older version, a jam host's file): measure it now
+            // for the next time (never applied to this play).
+            if let (Some(h), Some(k)) = (&head, &key) {
+                self.manager.leveler().measure_in_background(&k.id, h.path.clone());
+            }
             let saved = key.map(|k| self.audio_dir().join(k.file_name()));
             let refresher = self.url_refresher(entry, playable);
             (http_input(self.deps.http.clone(), stream, head, saved, refresher), from)
@@ -1372,8 +1392,15 @@ impl Player {
                 warn!("could not attach a track event");
             }
         }
-        if self.volume != 100 {
-            let _ = handle.set_volume(f32::from(self.volume) / 100.0);
+        // Kept for a restart of the same track (seek), so its level never changes mid-song.
+        let level = match self.playing.as_ref().filter(|p| p.entry.uid == entry.uid) {
+            Some(p) => p.level_db,
+            None => self.level_for(playable).await,
+        };
+        let volume = self.output_volume(level);
+        // 1.0 keeps Opus passthrough; songbird only re-encodes when the volume differs.
+        if (volume - 1.0).abs() > f32::EPSILON {
+            let _ = handle.set_volume(volume);
         }
         if self.paused() {
             let _ = handle.pause();
@@ -1381,7 +1408,21 @@ impl Player {
         // songbird only readies a lazy input while the track plays: ask for it now, so a track held
         // paused (jam start, empty channel) is ready to play and to seek when it is released.
         let _ = handle.make_playable();
-        Ok((handle, head))
+        Ok((handle, head, level))
+    }
+
+    /// Volume levelling of `playable` (dB): None when it is off here, the track is not measured
+    /// yet or it is close enough to the target.
+    async fn level_for(&self, playable: &Playable) -> Option<f64> {
+        if !self.settings.volume_leveling {
+            return None;
+        }
+        self.manager.leveler().gain_of(played_id(playable)).await
+    }
+
+    /// songbird volume: the channel's volume times the track's levelling.
+    fn output_volume(&self, level_db: Option<f64>) -> f32 {
+        f32::from(self.volume) / 100.0 * level_db.map_or(1.0, loudness::factor)
     }
 
     fn np_data(&self, entry: &Entry) -> NpData {
@@ -1708,6 +1749,7 @@ impl Player {
         let Some(p) = &self.playing else { return };
         let Some(key) = HeadKey::of(played_id(&p.playable), &p.playable.stream) else { return };
         let (heads, client, stream) = (self.manager.heads().clone(), self.deps.http.clone(), p.playable.stream.clone());
+        let leveler = self.manager.leveler().clone();
         let (dirs, dir, guild) = (self.deps.sources.stream_dirs().clone(), self.audio_dir(), self.guild_id);
         tokio::spawn(async move {
             if !has_room(&dirs, heads::local_bytes(key.len, stream.duration_ms)).await {
@@ -1715,7 +1757,11 @@ impl Player {
                 return;
             }
             match heads.fetch(&client, &stream, &key, &dir).await {
-                Ok(Fetched::Downloaded(f)) => debug!(guild, bytes = f.len, "playing track audio saved"),
+                Ok(Fetched::Downloaded(f)) => {
+                    debug!(guild, bytes = f.len, "playing track audio saved");
+                    // Measured for the next time it plays (never mid-song).
+                    leveler.measure_in_background(&key.id, f.path);
+                }
                 Ok(_) => {}
                 Err(e) => debug!(guild, error = %e, "could not save the playing track's audio"),
             }
@@ -1897,7 +1943,7 @@ impl Player {
         let (entry, playable) = (p.entry.clone(), p.playable.clone());
         let _ = p.handle.stop();
         let handle = match self.start_input(&entry, &playable).await {
-            Ok((h, _)) => h,
+            Ok((h, _, _)) => h,
             Err(reason) => {
                 warn!(guild = self.guild_id, channel = self.voice_channel_id, track = %entry.info.url, %reason, "could not restart the track");
                 self.failed(entry, &reason).await;
@@ -2759,6 +2805,7 @@ impl Player {
     fn spawn_prefetch(&mut self, entry: &Entry, job: u64) {
         let sources = self.deps.sources.clone();
         let heads = self.manager.heads().clone();
+        let leveler = self.manager.leveler().clone();
         let client = self.deps.http.clone();
         let owner = self.owner(Some(entry.uid));
         let dir = self.audio_dir();
@@ -2790,15 +2837,26 @@ impl Player {
                     debug!(guild, %uid, "prefetch: no room left for saved audio; the track will stream");
                 } else {
                     match heads.fetch(&client, &stream, &key, &dir).await {
-                        Ok(Fetched::Downloaded(h)) => debug!(guild, %uid, bytes = h.len, "prefetch: audio saved"),
-                        Ok(Fetched::Existing(_)) => debug!(guild, %uid, "prefetch: audio already on disk"),
+                        Ok(Fetched::Downloaded(h)) => {
+                            debug!(guild, %uid, bytes = h.len, "prefetch: audio saved");
+                            leveler.measure_in_background(&key.id, h.path);
+                        }
+                        Ok(Fetched::Existing(h)) => {
+                            debug!(guild, %uid, "prefetch: audio already on disk");
+                            leveler.measure_in_background(&key.id, h.path);
+                        }
                         Ok(Fetched::Busy) => debug!(guild, %uid, "prefetch: audio already downloading"),
                         // YouTube refused the URL just resolved: the fast client's URLs are bad for
                         // this video. Get one from the other clients now, in the background, so the
                         // track still starts from disk instead of waiting for it then.
                         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                             match save_through_other_client(&sources, &heads, &client, &key.id, &owner, &dir).await {
-                                Ok(bytes) => debug!(guild, %uid, bytes, "prefetch: URL refused; audio saved through another client"),
+                                Ok(bytes) => {
+                                    debug!(guild, %uid, bytes, "prefetch: URL refused; audio saved through another client");
+                                    if let Some((k, file)) = heads::find_full(&dir, &key.id).await {
+                                        leveler.measure_in_background(&k.id, file.path);
+                                    }
+                                }
                                 Err(e2) => debug!(guild, %uid, error = %e, retry = %e2, "prefetch: saving the audio failed; the track will stream"),
                             }
                         }
@@ -2870,6 +2928,11 @@ impl Player {
                 .as_ref()
                 .filter(|p| current.as_ref().is_some_and(|c| c.uid == p.entry.uid))
                 .and_then(|p| p.playable.closest.clone()),
+            level_db: self
+                .playing
+                .as_ref()
+                .filter(|p| current.as_ref().is_some_and(|c| c.uid == p.entry.uid))
+                .and_then(|p| p.level_db),
         }
     }
 
