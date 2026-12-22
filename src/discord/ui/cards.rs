@@ -796,7 +796,7 @@ pub fn notice(n: &Notice, voice_channel_id: u64, i18n: &I18n) -> Message {
                 ),
                 i18n.t(
                     "bot.notice.track_failed.body",
-                    &[("reason", &escape(&truncate(reason, 200)))],
+                    &[("reason", &escape(&truncate(&failure_reason(i18n, reason), 200)))],
                 ),
             ),
         ),
@@ -1402,6 +1402,15 @@ pub fn about(v: &About, i18n: &I18n) -> Message {
     container(Tone::Info, children).ephemeral(true)
 }
 
+/// A track's failure reason in the bot's language: the known ones (`ytdlp::REASONS`) translated,
+/// anything else as yt-dlp said it.
+fn failure_reason(i18n: &I18n, reason: &str) -> String {
+    match crate::sources::ytdlp::REASONS.iter().find(|(text, _)| *text == reason) {
+        Some((_, key)) => i18n.t(&format!("bot.reason.{key}"), &[]),
+        None => reason.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
@@ -1411,6 +1420,23 @@ mod tests {
 
     fn i18n() -> I18n {
         I18n::load("en").unwrap()
+    }
+
+    /// Known failure reasons are told in the bot's language (every one has a text in each locale);
+    /// anything else is shown as yt-dlp gave it.
+    #[test]
+    fn failure_reasons_are_translated() {
+        for lang in ["en", "es"] {
+            let i18n = I18n::load(lang).unwrap();
+            for (text, key) in crate::sources::ytdlp::REASONS {
+                let shown = failure_reason(&i18n, text);
+                assert!(!shown.contains("bot.reason"), "{lang}: no text for {key}");
+                assert_ne!(shown, "", "{lang}: {key}");
+            }
+        }
+        let es = I18n::load("es").unwrap();
+        assert!(failure_reason(&es, "Age-restricted video").contains("restricción de edad"));
+        assert_eq!(failure_reason(&es, "Something odd happened"), "Something odd happened");
     }
 
     #[test]

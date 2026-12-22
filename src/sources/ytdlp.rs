@@ -719,12 +719,33 @@ fn retry_with_default_client(e: &SourceError) -> bool {
     }
 }
 
-/// Last meaningful error from yt-dlp stderr, shortened for users and logs.
+/// The known reasons of [`short_reason`] and their message key (`bot.reason.<key>`).
+pub const REASONS: &[(&str, &str)] = &[
+    ("Age-restricted video", "age_restricted"),
+    ("Sign in to confirm you're not a bot", "bot_check"),
+    ("Private video", "private"),
+    ("Video unavailable", "unavailable"),
+    ("Not available in this country", "country"),
+    ("Requested format is not available", "no_format"),
+    ("Members-only video", "members_only"),
+    ("Video has not premiered yet", "premiere"),
+    ("Rate limited by the site (HTTP 429)", "rate_limited"),
+    ("Access denied (HTTP 403)", "access_denied"),
+    ("Not found (HTTP 404)", "not_found"),
+    ("Unsupported URL", "unsupported"),
+    ("Invalid URL", "invalid_url"),
+    ("Could not reach the site", "unreachable"),
+];
+
+/// Last meaningful error from yt-dlp stderr, shortened for users and logs. The known ones are fixed
+/// English texts ([`REASONS`]), shown translated to users.
 pub fn short_reason(stderr: &str) -> String {
+    // First match wins: "confirm your age" before the bot check, whose text starts the same way.
     const KNOWN: &[(&str, &str)] = &[
-        ("sign in to confirm you", "Sign in to confirm you're not a bot"),
         ("sign in to confirm your age", "Age-restricted video"),
         ("age-restricted", "Age-restricted video"),
+        ("inappropriate for some users", "Age-restricted video"),
+        ("sign in to confirm you", "Sign in to confirm you're not a bot"),
         ("private video", "Private video"),
         ("this video is private", "Private video"),
         ("video unavailable", "Video unavailable"),
@@ -904,6 +925,11 @@ mod tests {
         assert_eq!(short_reason("ERROR: [youtube] dQw4w9WgXcQ: Video unavailable"), "Video unavailable");
         assert_eq!(short_reason("ERROR: [generic] Something odd happened here"), "Something odd happened here");
         assert_eq!(short_reason(""), "yt-dlp failed");
+        // "confirm your age" starts like the bot check: it must not be taken for it.
+        assert_eq!(
+            short_reason("ERROR: [youtube] lYEyHNT8t6g: Sign in to confirm your age. This video may be inappropriate for some users."),
+            "Age-restricted video"
+        );
         assert!(short_reason(&"x".repeat(1000)).len() <= 160);
     }
 

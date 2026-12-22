@@ -82,6 +82,22 @@
       "body": "Comparte este enlace. Quien lo abra ve el panel de Lynx en su propio canal de voz y puede unirse: todos los canales oyen la misma música a la vez.",
       "invite": "O trae a la gente directamente a {channel}: {url}"
     },
+    "reason": {
+      "age_restricted": "Este video tiene restricción de edad en YouTube y el bot no puede reproducirlo",
+      "bot_check": "YouTube pidió confirmar que esto no es un bot",
+      "private": "Este video es privado",
+      "unavailable": "Este video ya no está disponible",
+      "country": "Este video no está disponible en el país del servidor",
+      "no_format": "YouTube no ofrece audio para este video",
+      "members_only": "Este video es solo para miembros del canal",
+      "premiere": "Este video todavía no se estrena",
+      "rate_limited": "El sitio está limitando los pedidos por ahora",
+      "access_denied": "El sitio rechazó el acceso a este video",
+      "not_found": "No se encontró el video",
+      "unsupported": "Ese enlace no es compatible",
+      "invalid_url": "Ese enlace no es válido",
+      "unreachable": "No se pudo conectar con el sitio"
+    },
     "notice": {
       "paused_empty": {
         "title": "En pausa: no hay nadie escuchando",

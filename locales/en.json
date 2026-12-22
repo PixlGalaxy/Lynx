@@ -82,6 +82,22 @@
       "body": "Share this link. Whoever opens it gets the Lynx panel in their own voice channel and can join the jam: every channel hears the same music at the same time.",
       "invite": "Or bring people straight into {channel}: {url}"
     },
+    "reason": {
+      "age_restricted": "This video is age-restricted on YouTube, so the bot can't play it",
+      "bot_check": "YouTube asked to confirm this isn't a bot",
+      "private": "This video is private",
+      "unavailable": "This video is no longer available",
+      "country": "This video isn't available in the server's country",
+      "no_format": "YouTube offers no audio for this video",
+      "members_only": "This video is for channel members only",
+      "premiere": "This video hasn't premiered yet",
+      "rate_limited": "The site is limiting requests right now",
+      "access_denied": "The site refused access to this video",
+      "not_found": "The video wasn't found",
+      "unsupported": "That link isn't supported",
+      "invalid_url": "That link isn't valid",
+      "unreachable": "Couldn't reach the site"
+    },
     "notice": {
       "paused_empty": {
         "title": "Paused: nobody is listening",
